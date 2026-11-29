@@ -18,6 +18,7 @@ class TeachingAgent(
     private val client: ModelClient,
     private val clock: () -> Long,
     private val maxModelCalls: Int = 8,
+    private val maxProbes: Int? = null,
 ) {
 
     suspend fun run(initial: TeachingState, onUpdate: suspend (TeachingState) -> Unit): TeachingState {
@@ -43,14 +44,21 @@ class TeachingAgent(
         var plan = state.session.plan
         var graph = state.graph
         var questionPending = false
+        var probes = state.session.messages.filterIsInstance<LhMessage.Assistant>()
+            .flatMap { it.toolCalls }.count { it.toQuestion()?.purpose == QuestionPurpose.PROBE }
         val results = mutableListOf<LhMessage.ToolResult>()
 
         reply.toolCalls.forEach { call ->
-            if (call.toQuestion() != null) {
-                if (questionPending) {
-                    results += LhMessage.ToolResult(call.id, "Not shown. Ask one question at a time and wait for its answer.", isError = true)
-                } else {
-                    questionPending = true
+            val question = call.toQuestion()
+            if (question != null) {
+                when {
+                    questionPending -> results += LhMessage.ToolResult(call.id, "Not shown. Ask one question at a time and wait for its answer.", isError = true)
+                    question.purpose == QuestionPurpose.PROBE && maxProbes != null && probes >= maxProbes ->
+                        results += LhMessage.ToolResult(call.id, "Probing is finished. Call set_plan now and start teaching.", isError = true)
+                    else -> {
+                        questionPending = true
+                        if (question.purpose == QuestionPurpose.PROBE) probes++
+                    }
                 }
                 return@forEach
             }

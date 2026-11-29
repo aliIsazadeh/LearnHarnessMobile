@@ -91,6 +91,15 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
             )
             OutlinedTextField(
+                value = state.probeLimit,
+                onValueChange = viewModel::setProbeLimit,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Probe question limit (testing)") },
+                supportingText = { Text("Blank lets the teacher decide when probing is done.") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+            OutlinedTextField(
                 value = state.apiKey,
                 onValueChange = viewModel::setApiKey,
                 modifier = Modifier.fillMaxWidth(),

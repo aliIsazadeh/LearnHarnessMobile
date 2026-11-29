@@ -36,7 +36,8 @@ class TeachingAgentTest {
         }
     }
 
-    private fun agent(client: ModelClient, maxModelCalls: Int = 8) = TeachingAgent(client, { now++ }, maxModelCalls)
+    private fun agent(client: ModelClient, maxModelCalls: Int = 8, maxProbes: Int? = null) =
+        TeachingAgent(client, { now++ }, maxModelCalls, maxProbes)
 
     private fun call(id: String, name: String, arguments: JsonObjectBuilder.() -> Unit) =
         ToolCall(id, name, buildJsonObject(arguments))
@@ -175,6 +176,25 @@ class TeachingAgentTest {
         assertFailsWith<ModelException> { agent(client).run(start) { updates += it } }
 
         assertTrue(updates.isEmpty())
+    }
+
+    @Test
+    fun probeLimitRefusesExtraProbes() = runTest {
+        val client = ScriptedClient(
+            ModelReply("", listOf(question("q1", "First?"))),
+            ModelReply("", listOf(question("q2", "Second?"))),
+            ModelReply("Let's plan.", emptyList()),
+        )
+        val first = agent(client, maxProbes = 1).run(start) {}
+        val pending = assertIs<SessionStatus.AwaitingAnswer>(first.session.status()).question
+        val answered = first.session.withAnswer(pending, LearnerAnswer("A", confidence = Confidence.CONFIDENT), json, now)
+
+        val second = agent(client, maxProbes = 1).run(first.copy(session = answered)) {}
+
+        val refused = second.session.messages.filterIsInstance<LhMessage.ToolResult>().last()
+        assertEquals("q2", refused.callId)
+        assertTrue(refused.isError)
+        assertEquals(SessionStatus.AwaitingLearner, second.session.status())
     }
 
     @Test

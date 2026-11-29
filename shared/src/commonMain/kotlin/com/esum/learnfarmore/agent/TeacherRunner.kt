@@ -64,7 +64,7 @@ class TeacherRunner(
         if (apiKey.isBlank() && provider.requiresApiKey()) {
             return RunState(error = "Add your API key in Settings to start teaching.", missingKey = true)
         }
-        TeachingAgent(clientFor(provider, apiKey), clock).run(TeachingState(session, graph.graph.value)) { update ->
+        TeachingAgent(clientFor(provider, apiKey), clock, maxProbes = provider.probeLimit).run(TeachingState(session, graph.graph.value)) { update ->
             sessions.save(update.session)
             if (update.graph != graph.graph.value) graph.save(update.graph)
         }

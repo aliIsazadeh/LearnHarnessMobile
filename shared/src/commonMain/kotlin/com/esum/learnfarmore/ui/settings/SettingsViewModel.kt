@@ -20,10 +20,11 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val apiKey: String = "",
         val hasStoredKey: Boolean = false,
         val savedCount: Int = 0,
+        val probeLimit: String = "",
     )
 
     private val _state = MutableStateFlow(
-        container.settings.settings.value.let { UiState(it.provider, it.model, it.baseUrl) }
+        container.settings.settings.value.let { UiState(it.provider, it.model, it.baseUrl, probeLimit = it.probeLimit?.toString().orEmpty()) }
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -47,6 +48,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setBaseUrl(value: String) = _state.update { it.copy(baseUrl = value) }
 
+    fun setProbeLimit(value: String) = _state.update { it.copy(probeLimit = value.filter(Char::isDigit)) }
+
     fun setApiKey(value: String) = _state.update { it.copy(apiKey = value) }
 
     fun save() {
@@ -57,6 +60,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                     provider = current.provider,
                     model = current.model.trim().ifEmpty { current.provider.defaultModel },
                     baseUrl = current.baseUrl.trim(),
+                    probeLimit = current.probeLimit.toIntOrNull()?.takeIf { it > 0 },
                 ),
                 apiKey = current.apiKey.ifBlank { null },
             )

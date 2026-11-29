@@ -21,6 +21,8 @@ data class ProviderSettings(
     val model: String = ProviderKind.ANTHROPIC.defaultModel,
     /** Empty means the provider's public endpoint. */
     val baseUrl: String = "",
+    /** Testing flag: caps probe questions per session. Null lets the teacher decide when probing is done. */
+    val probeLimit: Int? = null,
 ) {
     /** Only a custom OpenAI-compatible endpoint (for example a local server) may run without a key. */
     fun requiresApiKey(): Boolean = provider != ProviderKind.OPENAI_COMPATIBLE || baseUrl.isBlank()
