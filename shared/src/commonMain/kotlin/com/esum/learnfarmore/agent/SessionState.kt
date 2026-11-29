@@ -3,7 +3,9 @@ package com.esum.learnfarmore.agent
 import com.esum.learnfarmore.domain.LearnerAnswer
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.Session
+import com.esum.learnfarmore.domain.SessionPhase
 import kotlinx.serialization.json.Json
+import kotlin.random.Random
 
 sealed interface SessionStatus {
     /** The teacher asked a question and is waiting for the answer. */
@@ -25,6 +27,21 @@ fun Session.status(): SessionStatus {
         SessionStatus.NeedsTeacher
     }
 }
+
+/** True once probing is over; older sessions count as teaching as soon as they have a plan. */
+fun Session.isTeaching(): Boolean = phase == SessionPhase.TEACHING || plan.isNotEmpty()
+
+/** What the model sees: the teacher starts fresh from the probe summary, not from the probing chat. */
+fun Session.modelMessages(): List<LhMessage> =
+    if (phase == SessionPhase.TEACHING && probeSummary.isNotBlank()) {
+        listOf(LhMessage.User("What the learner holds and wants, from probing:\n$probeSummary")) + messages.drop(teachingFrom)
+    } else {
+        messages
+    }
+
+/** Answer choices in the order shown: the model's four, shuffled stably per question, then "I don't know". */
+fun Question.displayOptions(): List<String> =
+    if (options.isEmpty()) emptyList() else options.shuffled(Random(callId.hashCode())) + TeacherTools.DONT_KNOW
 
 fun Session.pendingQuestion(): Question? {
     val index = messages.indexOfLast { it is LhMessage.Assistant }

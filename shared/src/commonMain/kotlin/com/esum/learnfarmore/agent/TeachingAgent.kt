@@ -4,6 +4,7 @@ import com.esum.learnfarmore.domain.KnowledgeGraph
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.Session
+import com.esum.learnfarmore.domain.SessionPhase
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
 
@@ -27,8 +28,8 @@ class TeachingAgent(
             if (state.session.status() != SessionStatus.NeedsTeacher) return state
             val reply = client.complete(
                 system = TeachingPrompt.system(state.session, state.graph),
-                messages = state.session.messages,
-                tools = TeacherTools.specs,
+                messages = state.session.modelMessages(),
+                tools = if (state.session.isTeaching()) TeacherTools.specs else TeacherTools.proberSpecs,
             )
             if (reply.text.isBlank() && reply.toolCalls.isEmpty()) {
                 throw ModelException("The model returned an empty reply.")
@@ -42,6 +43,8 @@ class TeachingAgent(
     internal fun apply(state: TeachingState, rawReply: ModelReply): TeachingState {
         val reply = withUniqueCallIds(rawReply, state.session.messages)
         var plan = state.session.plan
+        val teaching = state.session.isTeaching()
+        var probeSummary: String? = null
         var questionPending = false
         var probes = state.session.messages.filterIsInstance<LhMessage.Assistant>()
             .flatMap { it.toolCalls }.count { it.toQuestion()?.purpose == QuestionPurpose.PROBE }
@@ -53,7 +56,7 @@ class TeachingAgent(
                 when {
                     questionPending -> results += LhMessage.ToolResult(call.id, "Not shown. Ask one question at a time and wait for its answer.", isError = true)
                     question.purpose == QuestionPurpose.PROBE && maxProbes != null && probes >= maxProbes ->
-                        results += LhMessage.ToolResult(call.id, "Probing is finished. Call set_plan now and start teaching.", isError = true)
+                        results += LhMessage.ToolResult(call.id, "Probing is finished. Call probe_done now with your summary.", isError = true)
                     else -> {
                         questionPending = true
                         if (question.purpose == QuestionPurpose.PROBE) probes++
@@ -62,18 +65,32 @@ class TeachingAgent(
                 return@forEach
             }
             val outcome = when (call.name) {
-                TeacherTools.SET_PLAN -> setPlan(call, plan).also { plan = it.plan ?: plan }
-                TeacherTools.SET_STEP_STATUS -> setStepStatus(call, plan).also { plan = it.plan ?: plan }
+                TeacherTools.PROBE_DONE -> when {
+                    teaching -> Outcome.error("Probing is already finished. Teach from the summary you were given.")
+                    questionPending || probeSummary != null -> Outcome.error("Call probe_done alone, once, without a question.")
+                    call.arguments.string("summary").isNullOrBlank() -> Outcome.error("probe_done needs a non-empty summary.")
+                    else -> Outcome("Probing finished. A teacher takes over.").also { probeSummary = call.arguments.string("summary")?.trim() }
+                }
+                TeacherTools.SET_PLAN, TeacherTools.SET_STEP_STATUS -> when {
+                    !teaching -> Outcome.error("Finish probing first: call probe_done with your summary.")
+                    call.name == TeacherTools.SET_PLAN -> setPlan(call, plan).also { plan = it.plan ?: plan }
+                    else -> setStepStatus(call, plan).also { plan = it.plan ?: plan }
+                }
                 TeacherTools.ASK_QUESTION -> Outcome.error("A question needs a non-empty prompt.")
                 else -> Outcome.error("Unknown tool: ${call.name}")
             }
             results += LhMessage.ToolResult(call.id, outcome.message, outcome.isError)
         }
 
+        val messages = state.session.messages + LhMessage.Assistant(reply.text, reply.toolCalls) + results
+        val handoff = probeSummary
         val session = state.session.copy(
-            messages = state.session.messages + LhMessage.Assistant(reply.text, reply.toolCalls) + results,
+            messages = messages,
             plan = plan,
             updatedAt = clock(),
+            phase = if (handoff != null) SessionPhase.TEACHING else state.session.phase,
+            probeSummary = handoff ?: state.session.probeSummary,
+            teachingFrom = if (handoff != null) messages.size else state.session.teachingFrom,
         )
         return TeachingState(session, state.graph)
     }

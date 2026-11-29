@@ -15,6 +15,7 @@ object TeacherTools {
     /** Added by the app to every multiple-choice question; the model must not write it. */
     const val DONT_KNOW = "I don't know"
     const val ASK_QUESTION = "ask_question"
+    const val PROBE_DONE = "probe_done"
     const val SET_PLAN = "set_plan"
     const val SET_STEP_STATUS = "set_step_status"
     const val RECORD_PROPOSITION = "record_proposition"
@@ -63,6 +64,22 @@ object TeacherTools {
             ),
         ),
     )
+
+    /** Ends probing. Only the prober may call it; the teacher then starts from its summary. */
+    val probeDoneSpec = ToolSpec(
+        name = PROBE_DONE,
+        description = "Finish probing once you know what the learner already holds and what exactly they want to understand. " +
+            "A teacher takes over from your summary alone, so make it complete.",
+        parameters = objectSchema(
+            required = listOf("summary"),
+            "summary" to stringSchema(
+                "What the learner holds (with how confident they are), where it ends, and the concrete goal, in a few sentences.",
+            ),
+        ),
+    )
+
+    /** Tools for the probing phase: questions only, no plan. */
+    val proberSpecs: List<ToolSpec> = listOf(specs.first(), probeDoneSpec)
 
     /** Used only by [GraphExtractor]; the teacher does not record propositions during a lesson. */
     val recordPropositionSpec = ToolSpec(
