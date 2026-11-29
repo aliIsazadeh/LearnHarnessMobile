@@ -20,9 +20,8 @@ data class PlanNode(val id: String, val title: String, val status: StepStatus, v
 
 fun planNodeId(sessionId: String, stepId: String) = "plan:$sessionId:$stepId"
 
-/** Plan steps of sessions that are not finished yet. */
+/** Plan steps of every session, including finished ones, so their done status stays visible. */
 fun planNodesOf(sessions: List<Session>): List<PlanNode> = sessions
-    .filter { session -> session.plan.any { it.status != StepStatus.DONE } }
     .flatMap { session ->
         session.plan.map { step ->
             PlanNode(

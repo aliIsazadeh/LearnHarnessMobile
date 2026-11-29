@@ -102,7 +102,7 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
                 if (tab == 0) {
                     if (planNodes.isNotEmpty()) {
                         Text(
-                            "Squares are plan steps: grey remaining, teal active, green done. Circles are ideas you hold.",
+                            "Squares are plan steps: the larger one is active, grey ones are remaining. Circles are ideas you hold.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
