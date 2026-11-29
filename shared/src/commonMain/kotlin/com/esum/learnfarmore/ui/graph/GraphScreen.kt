@@ -7,18 +7,21 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -50,6 +53,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -59,8 +63,11 @@ import com.esum.learnfarmore.domain.KnowledgeGraph
 import com.esum.learnfarmore.domain.Proposition
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.StepStatus
+import com.esum.learnfarmore.ui.session.TranscriptItem
+import com.esum.learnfarmore.ui.session.transcript
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
@@ -69,11 +76,16 @@ import kotlin.math.sin
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (String) -> Unit) {
-    val graph by container.graph.graph.collectAsState()
+    val fullGraph by container.graph.graph.collectAsState()
     val sessions by container.sessions.sessions.collectAsState()
-    val planNodes = remember(sessions) { planNodesOf(sessions) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var sessionFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var foundationsOnly by rememberSaveable { mutableStateOf(false) }
+    val graph = remember(fullGraph, sessionFilter, foundationsOnly) { fullGraph.filtered(sessionFilter, foundationsOnly) }
+    val planNodes = remember(sessions, sessionFilter) {
+        planNodesOf(if (sessionFilter == null) sessions else sessions.filter { it.id == sessionFilter })
+    }
 
     Scaffold(
         topBar = {
@@ -86,7 +98,7 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            if (graph.propositions.isEmpty() && planNodes.isEmpty()) {
+            if (fullGraph.propositions.isEmpty() && planNodes.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                     Text(
                         "Ideas you come to hold in your sessions appear here, linked to the ideas they follow from.",
@@ -99,6 +111,13 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
                     Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Map") })
                     Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("List") })
                 }
+                GraphFilters(
+                    sessions = sessions.filter { session -> fullGraph.propositions.any { it.sessionId == session.id } },
+                    sessionFilter = sessionFilter,
+                    foundationsOnly = foundationsOnly,
+                    onSession = { sessionFilter = it; selectedId = null },
+                    onFoundations = { foundationsOnly = it; selectedId = null },
+                )
                 if (tab == 0) {
                     if (planNodes.isNotEmpty()) {
                         Text(
@@ -108,8 +127,8 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                     }
-                    GraphCanvas(graph, planNodes, selectedId, { selectedId = it }, Modifier.weight(1f).fillMaxWidth())
-                    PropositionDetail(graph, selectedId, sessions, onSelect = { selectedId = it }, onOpenSession)
+                    GraphCanvas(graph, planNodes, selectedId, { selectedId = it }, onOpenSession, Modifier.weight(1f).fillMaxWidth())
+                    PropositionDetail(fullGraph, graph.propositions.size, selectedId, sessions, container.json, onSelect = { selectedId = it }, onOpenSession)
                 } else {
                     PropositionList(graph, Modifier.weight(1f)) { id ->
                         selectedId = id
@@ -127,6 +146,7 @@ private fun GraphCanvas(
     plan: List<PlanNode>,
     selectedId: String?,
     onSelect: (String?) -> Unit,
+    onOpenSession: (String) -> Unit,
     modifier: Modifier,
 ) {
     val positions by produceState(emptyMap<String, Offset>(), graph, plan) {
@@ -154,7 +174,9 @@ private fun GraphCanvas(
                     val transform = ViewTransform(Size(size.width.toFloat(), size.height.toFloat()), zoom, pan)
                     val hit = positions.entries.minByOrNull { (transform.toScreen(it.value) - tap).getDistance() }
                     val close = hit != null && (transform.toScreen(hit.value) - tap).getDistance() <= nodeRadius * 3
-                    onSelect(hit?.key?.takeIf { close && graph.byId(it) != null })
+                    val key = hit?.key?.takeIf { close }
+                    val planSession = key?.let(::planSessionId)
+                    if (planSession != null) onOpenSession(planSession) else onSelect(key?.takeIf { graph.byId(it) != null })
                 }
             },
     ) {
@@ -243,8 +265,10 @@ private fun DrawScope.drawArrow(from: Offset, to: Offset, color: Color, inset: F
 @Composable
 private fun PropositionDetail(
     graph: KnowledgeGraph,
+    shownCount: Int,
     selectedId: String?,
     sessions: List<Session>,
+    json: Json,
     onSelect: (String) -> Unit,
     onOpenSession: (String) -> Unit,
 ) {
@@ -256,7 +280,7 @@ private fun PropositionDetail(
         ) {
             if (proposition == null) {
                 Text(
-                    "${graph.propositions.size} ideas. Tap one to see what it rests on and where it came from. Pinch to zoom.",
+                    "$shownCount ideas. Tap one to see what it rests on and where it came from. Pinch to zoom.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -264,12 +288,75 @@ private fun PropositionDetail(
                 Text(proposition.statement, style = MaterialTheme.typography.titleMedium)
                 LinkedIdeas("Follows from", proposition.premiseIds.mapNotNull(graph::byId), onSelect)
                 LinkedIdeas("Leads to", graph.conclusionsOf(proposition.id), onSelect)
+                val chain = graph.chainTo(proposition.id)
+                if (chain.size > 1) {
+                    Text("Reasoning chain", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    chain.forEachIndexed { index, step ->
+                        Text(
+                            "${index + 1}. ${step.statement}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.fillMaxWidth().clickable { onSelect(step.id) }.padding(vertical = 2.dp),
+                        )
+                    }
+                }
                 val session = sessions.firstOrNull { it.id == proposition.sessionId }
+                if (session != null && proposition.evidence.isNotEmpty()) {
+                    val asked = remember(session.messages) {
+                        session.transcript(json).filterIsInstance<TranscriptItem.Asked>().associateBy { it.question.callId }
+                    }
+                    val exchanges = proposition.evidence.mapNotNull { asked[it] }.filter { it.answer != null }
+                    if (exchanges.isNotEmpty()) {
+                        Text("Why we think you hold this", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        exchanges.forEach { item ->
+                            val answer = item.answer ?: return@forEach
+                            Text("Q: ${item.question.prompt}", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "A: ${answer.answer} (${answer.confidence.name.lowercase()})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (answer.thinking.isNotBlank()) {
+                                Text(
+                                    answer.thinking,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontStyle = FontStyle.Italic,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
                 if (session != null) {
                     TextButton(onClick = { onOpenSession(session.id) }) {
                         Text("From: ${session.goal}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GraphFilters(
+    sessions: List<Session>,
+    sessionFilter: String?,
+    foundationsOnly: Boolean,
+    onSession: (String?) -> Unit,
+    onFoundations: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(selected = foundationsOnly, onClick = { onFoundations(!foundationsOnly) }, label = { Text("Foundations only") })
+        if (sessions.size > 1) {
+            FilterChip(selected = sessionFilter == null, onClick = { onSession(null) }, label = { Text("All sessions") })
+            sessions.forEach { session ->
+                FilterChip(
+                    selected = sessionFilter == session.id,
+                    onClick = { onSession(session.id) },
+                    label = { Text(session.goal, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
             }
         }
     }

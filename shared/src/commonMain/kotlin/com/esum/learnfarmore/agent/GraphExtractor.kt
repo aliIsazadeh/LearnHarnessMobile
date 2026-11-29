@@ -43,15 +43,18 @@ class GraphExtractor(
         }
         return reply.toolCalls
             .filter { it.name == TeacherTools.RECORD_PROPOSITION }
-            .fold(graph) { current, call -> record(call, current, session.id) }
+            .fold(graph) { current, call -> record(call, current, session) }
     }
 
-    private fun record(call: ToolCall, graph: KnowledgeGraph, sessionId: String): KnowledgeGraph {
+    private fun record(call: ToolCall, graph: KnowledgeGraph, session: Session): KnowledgeGraph {
         val statement = call.arguments.string("statement")?.trim()
         if (statement.isNullOrEmpty()) return graph
         val premiseIds = call.arguments.strings("premise_ids")
         if (graph.missingPremises(premiseIds).isNotEmpty()) return graph
-        return graph.add(statement, premiseIds, sessionId, clock()).first
+        val questionIds = session.messages.filterIsInstance<LhMessage.Assistant>().flatMap { it.toolCalls }
+            .filter { it.toQuestion() != null }.mapTo(HashSet()) { it.id }
+        val evidence = call.arguments.strings("evidence_call_ids").filter { it in questionIds }
+        return graph.add(statement, premiseIds, session.id, clock(), evidence).first
     }
 
     private fun systemPrompt(graph: KnowledgeGraph): String = buildString {
@@ -72,10 +75,10 @@ class GraphExtractor(
                     is LhMessage.User -> appendLine("Learner: ${message.text}")
                     is LhMessage.Assistant -> {
                         if (message.text.isNotBlank()) appendLine("Teacher: ${message.text}")
-                        message.toolCalls.mapNotNull { it.toQuestion() }.forEach { appendLine("Teacher asked: ${it.prompt}") }
+                        message.toolCalls.mapNotNull { it.toQuestion() }.forEach { appendLine("Teacher asked [${it.callId}]: ${it.prompt}") }
                     }
                     is LhMessage.ToolResult -> {
-                        if (message.callId in questionIds) appendLine("Learner's answer: ${message.content}")
+                        if (message.callId in questionIds) appendLine("Learner's answer [${message.callId}]: ${message.content}")
                     }
                 }
             }
@@ -88,7 +91,7 @@ class GraphExtractor(
         const val EXTRACTION = """
 You read a teaching conversation and record the propositions the learner now holds, using record_proposition.
 
-Record a claim only when the learner showed they hold it, such as a check or explanation they got right. A guess marked as a guess is not held. Each claim is one self-contained statement in plain words. List as premise_ids the existing propositions it follows from. Do not record a claim that is already in the graph. Record nothing if the learner holds nothing new. Write no text, only tool calls.
+Record a claim only when the learner showed they hold it, such as a check or explanation they got right. A guess marked as a guess is not held. Each claim is one self-contained statement in plain words. List as premise_ids the existing propositions it follows from, and as evidence_call_ids the ids in brackets of the questions whose answers show the learner holds it. Do not record a claim that is already in the graph. Record nothing if the learner holds nothing new. Write no text, only tool calls.
 """
     }
 }

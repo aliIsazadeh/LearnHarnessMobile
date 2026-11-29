@@ -22,10 +22,11 @@ class GraphExtractorTest {
         override suspend fun complete(system: String, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply = reply
     }
 
-    private fun record(id: String, statement: String, premises: List<String> = emptyList()) =
+    private fun record(id: String, statement: String, premises: List<String> = emptyList(), evidence: List<String> = emptyList()) =
         ToolCall(id, TeacherTools.RECORD_PROPOSITION, buildJsonObject {
             put("statement", statement)
             putJsonArray("premise_ids") { premises.forEach { add(it) } }
+            putJsonArray("evidence_call_ids") { evidence.forEach { add(it) } }
         })
 
     private fun check(id: String, answered: Boolean = true): List<LhMessage> = buildList {
@@ -51,6 +52,15 @@ class GraphExtractorTest {
         assertEquals(listOf("Ice is less dense than water.", "Ice floats because it is less dense."), graph.propositions.map { it.statement })
         assertEquals(listOf("p1"), graph.propositions.last().premiseIds)
         assertEquals("s1", graph.propositions.first().sessionId)
+    }
+
+    @Test
+    fun keepsOnlyEvidenceThatPointsAtRealQuestions() = runTest {
+        val reply = ModelReply("", listOf(record("r1", "Ice floats.", evidence = listOf("q1", "q404", "q1"))))
+
+        val graph = GraphExtractor(FixedClient(reply), { 7L }).extract(session(check("1")), KnowledgeGraph())
+
+        assertEquals(listOf("q1"), graph.propositions.single().evidence)
     }
 
     @Test

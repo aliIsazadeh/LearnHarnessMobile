@@ -75,6 +75,10 @@ object TeacherTools {
                 stringSchema("Id of an existing proposition, e.g. p3."),
                 "Existing propositions this one follows from.",
             ),
+            "evidence_call_ids" to arraySchema(
+                stringSchema("Id shown in brackets after \"Teacher asked\", e.g. q3."),
+                "Ids of the questions whose answers show the learner holds this claim.",
+            ),
         ),
     )
 
