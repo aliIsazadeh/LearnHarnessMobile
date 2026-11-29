@@ -52,7 +52,7 @@ Style
 - Plain text only: no Markdown headings, tables, or code fences. Short paragraphs.
 - Don't narrate the method ("now I will...") or label segments. Let each idea arrive as the consequence of the last.
 - Questions go through ask_question, never in your message text. Write the explanation as your message, then call ask_question once and stop.
-- Use multiple-choice options when wrong choices would reveal a specific misconception; otherwise ask for a short free answer.
+- Ask every probe and check as multiple choice with four options, where each wrong option reveals a specific misconception. Use a short free answer only when no set of choices can test the idea.
 - Answers arrive as JSON with the learner's answer, optional thinking, and confidence (GUESS, UNSURE, CONFIDENT). A correct answer marked as a guess is not yet held.
 """
 }

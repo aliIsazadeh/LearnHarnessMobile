@@ -61,6 +61,7 @@ import com.esum.learnfarmore.AppContainer
 import com.esum.learnfarmore.agent.Question
 import com.esum.learnfarmore.agent.QuestionPurpose
 import com.esum.learnfarmore.agent.SessionStatus
+import com.esum.learnfarmore.agent.TeacherTools
 import com.esum.learnfarmore.agent.status
 import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.LearnerAnswer
@@ -251,7 +252,7 @@ private fun AnswerDock(question: Question, onSubmit: (Question, LearnerAnswer) -
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (question.options.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                question.options.forEach { option ->
+                (question.options + TeacherTools.DONT_KNOW).forEach { option ->
                     FilterChip(selected = answer == option, onClick = { answer = option }, label = { Text(option) })
                 }
             }

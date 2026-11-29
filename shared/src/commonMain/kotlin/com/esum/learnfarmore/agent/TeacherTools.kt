@@ -12,6 +12,8 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 object TeacherTools {
+    /** Added by the app to every multiple-choice question; the model must not write it. */
+    const val DONT_KNOW = "I don't know"
     const val ASK_QUESTION = "ask_question"
     const val SET_PLAN = "set_plan"
     const val SET_STEP_STATUS = "set_step_status"
@@ -30,7 +32,8 @@ object TeacherTools {
                 ),
                 "options" to arraySchema(
                     stringSchema("One answer choice."),
-                    "Optional multiple-choice options. Omit for a free-text answer.",
+                    "Exactly four plausible answer choices, each a full answer, with one correct. Do not include " +
+                        "\"I don't know\" or any \"not sure\" choice; the app adds that itself. Omit for a free-text answer.",
                 ),
             ),
         ),
