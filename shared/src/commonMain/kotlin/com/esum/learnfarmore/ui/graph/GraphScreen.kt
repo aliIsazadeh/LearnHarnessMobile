@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +58,7 @@ import com.esum.learnfarmore.AppContainer
 import com.esum.learnfarmore.domain.KnowledgeGraph
 import com.esum.learnfarmore.domain.Proposition
 import com.esum.learnfarmore.domain.Session
+import com.esum.learnfarmore.domain.StepStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.atan2
@@ -69,6 +71,7 @@ import kotlin.math.sin
 fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (String) -> Unit) {
     val graph by container.graph.graph.collectAsState()
     val sessions by container.sessions.sessions.collectAsState()
+    val planNodes = remember(sessions) { planNodesOf(sessions) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -83,7 +86,7 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
         },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            if (graph.propositions.isEmpty()) {
+            if (graph.propositions.isEmpty() && planNodes.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                     Text(
                         "Ideas you come to hold in your sessions appear here, linked to the ideas they follow from.",
@@ -97,7 +100,15 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
                     Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("List") })
                 }
                 if (tab == 0) {
-                    GraphCanvas(graph, selectedId, { selectedId = it }, Modifier.weight(1f).fillMaxWidth())
+                    if (planNodes.isNotEmpty()) {
+                        Text(
+                            "Squares are plan steps: grey remaining, teal active, green done. Circles are ideas you hold.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                    GraphCanvas(graph, planNodes, selectedId, { selectedId = it }, Modifier.weight(1f).fillMaxWidth())
                     PropositionDetail(graph, selectedId, sessions, onSelect = { selectedId = it }, onOpenSession)
                 } else {
                     PropositionList(graph, Modifier.weight(1f)) { id ->
@@ -113,12 +124,13 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
 @Composable
 private fun GraphCanvas(
     graph: KnowledgeGraph,
+    plan: List<PlanNode>,
     selectedId: String?,
     onSelect: (String?) -> Unit,
     modifier: Modifier,
 ) {
-    val positions by produceState(emptyMap<String, Offset>(), graph) {
-        value = withContext(Dispatchers.Default) { layoutGraph(graph) }
+    val positions by produceState(emptyMap<String, Offset>(), graph, plan) {
+        value = withContext(Dispatchers.Default) { layoutGraph(graph, plan) }
     }
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
@@ -142,7 +154,7 @@ private fun GraphCanvas(
                     val transform = ViewTransform(Size(size.width.toFloat(), size.height.toFloat()), zoom, pan)
                     val hit = positions.entries.minByOrNull { (transform.toScreen(it.value) - tap).getDistance() }
                     val close = hit != null && (transform.toScreen(hit.value) - tap).getDistance() <= nodeRadius * 3
-                    onSelect(if (close) hit.key else null)
+                    onSelect(hit?.key?.takeIf { close && graph.byId(it) != null })
                 }
             },
     ) {
@@ -181,7 +193,34 @@ private fun GraphCanvas(
                 drawText(layout, topLeft = Offset(center.x - layout.size.width / 2f, center.y + nodeRadius * 1.6f))
             }
         }
+        plan.forEach { step ->
+            val to = positions[step.id] ?: return@forEach
+            step.dependsOn.forEach { dependencyId ->
+                val from = positions[dependencyId] ?: return@forEach
+                drawArrow(from = transform.toScreen(from), to = transform.toScreen(to), color = colors.outline, inset = nodeRadius)
+            }
+        }
+        plan.forEach { step ->
+            val position = positions[step.id] ?: return@forEach
+            val center = transform.toScreen(position)
+            val side = if (step.status == StepStatus.ACTIVE) nodeRadius * 2.8f else nodeRadius * 2f
+            drawRect(color = planColor(step.status, colors), topLeft = center - Offset(side / 2, side / 2), size = Size(side, side))
+            val layout = textMeasurer.measure(
+                text = step.title,
+                style = labelStyle,
+                overflow = TextOverflow.Ellipsis,
+                maxLines = 1,
+                constraints = Constraints(maxWidth = labelWidth),
+            )
+            drawText(layout, topLeft = Offset(center.x - layout.size.width / 2f, center.y + nodeRadius * 1.6f))
+        }
     }
+}
+
+private fun planColor(status: StepStatus, colors: ColorScheme) = when (status) {
+    StepStatus.DONE -> colors.tertiary
+    StepStatus.ACTIVE -> colors.primary
+    StepStatus.PENDING -> colors.outline
 }
 
 private class ViewTransform(size: Size, zoom: Float, pan: Offset) {

@@ -2,6 +2,8 @@ package com.esum.learnfarmore.ui.graph
 
 import androidx.compose.ui.geometry.Offset
 import com.esum.learnfarmore.domain.KnowledgeGraph
+import com.esum.learnfarmore.domain.Session
+import com.esum.learnfarmore.domain.StepStatus
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -13,16 +15,42 @@ import kotlin.math.sqrt
  * Deterministic force-directed (Fruchterman–Reingold) layout. Positions are normalized so the
  * graph fits in [-1, 1] on both axes with its aspect ratio preserved. O(n² · iterations).
  */
-fun layoutGraph(graph: KnowledgeGraph, iterations: Int = 300): Map<String, Offset> {
-    val nodes = graph.propositions
-    if (nodes.isEmpty()) return emptyMap()
-    if (nodes.size == 1) return mapOf(nodes.single().id to Offset.Zero)
+/** A plan step drawn on the map. [id] is unique across sessions; [dependsOn] holds other plan node ids. */
+data class PlanNode(val id: String, val title: String, val status: StepStatus, val dependsOn: List<String>)
 
-    val n = nodes.size
-    val index = nodes.withIndex().associate { (i, node) -> node.id to i }
-    val edges = nodes.flatMap { node ->
-        val to = index.getValue(node.id)
-        node.premiseIds.mapNotNull { index[it] }.map { from -> from to to }
+fun planNodeId(sessionId: String, stepId: String) = "plan:$sessionId:$stepId"
+
+/** Plan steps of sessions that are not finished yet. */
+fun planNodesOf(sessions: List<Session>): List<PlanNode> = sessions
+    .filter { session -> session.plan.any { it.status != StepStatus.DONE } }
+    .flatMap { session ->
+        session.plan.map { step ->
+            PlanNode(
+                id = planNodeId(session.id, step.id),
+                title = step.title,
+                status = step.status,
+                dependsOn = step.dependsOn.map { planNodeId(session.id, it) },
+            )
+        }
+    }
+
+fun layoutGraph(graph: KnowledgeGraph, plan: List<PlanNode> = emptyList(), iterations: Int = 300): Map<String, Offset> {
+    val nodeIds = graph.propositions.map { it.id } + plan.map { it.id }
+    val links = graph.propositions.flatMap { node -> node.premiseIds.map { it to node.id } } +
+        plan.flatMap { node -> node.dependsOn.map { it to node.id } }
+    return layoutNodes(nodeIds, links, iterations)
+}
+
+private fun layoutNodes(nodeIds: List<String>, links: List<Pair<String, String>>, iterations: Int): Map<String, Offset> {
+    if (nodeIds.isEmpty()) return emptyMap()
+    if (nodeIds.size == 1) return mapOf(nodeIds.single() to Offset.Zero)
+
+    val n = nodeIds.size
+    val index = nodeIds.withIndex().associate { (i, id) -> id to i }
+    val edges = links.mapNotNull { (from, to) ->
+        val a = index[from]
+        val b = index[to]
+        if (a != null && b != null) a to b else null
     }
     val xs = FloatArray(n) { cos(2 * PI * it / n).toFloat() }
     val ys = FloatArray(n) { sin(2 * PI * it / n).toFloat() }
@@ -69,8 +97,8 @@ fun layoutGraph(graph: KnowledgeGraph, iterations: Int = 300): Map<String, Offse
     val centerX = (xs.min() + xs.max()) / 2
     val centerY = (ys.min() + ys.max()) / 2
     val half = max(max(xs.max() - xs.min(), ys.max() - ys.min()) / 2, 1e-3f)
-    return nodes.withIndex().associate { (i, node) ->
-        node.id to Offset((xs[i] - centerX) / half, (ys[i] - centerY) / half)
+    return nodeIds.withIndex().associate { (i, id) ->
+        id to Offset((xs[i] - centerX) / half, (ys[i] - centerY) / half)
     }
 }
 
