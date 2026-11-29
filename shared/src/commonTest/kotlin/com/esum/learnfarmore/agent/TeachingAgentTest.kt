@@ -70,9 +70,8 @@ class TeachingAgentTest {
                 }
             }
         }
-        val proposition = call("c2", TeacherTools.RECORD_PROPOSITION) { put("statement", "White light contains all colors.") }
         val client = ScriptedClient(
-            ModelReply("", listOf(plan, proposition)),
+            ModelReply("", listOf(plan)),
             ModelReply("Nice work today.", emptyList()),
         )
         val updates = mutableListOf<TeachingState>()
@@ -82,27 +81,10 @@ class TeachingAgentTest {
         assertEquals(2, client.requests.size)
         assertEquals(2, updates.size)
         assertEquals(listOf("s1", "s2"), result.session.plan.map { it.id })
-        assertEquals("p1", result.graph.propositions.single().id)
         assertEquals(SessionStatus.AwaitingLearner, result.session.status())
         val resultsSent = client.requests[1].filterIsInstance<LhMessage.ToolResult>()
-        assertEquals(listOf("c1", "c2"), resultsSent.map { it.callId })
+        assertEquals(listOf("c1"), resultsSent.map { it.callId })
         assertTrue(resultsSent.none { it.isError })
-    }
-
-    @Test
-    fun rejectsUnknownPremises() = runTest {
-        val proposition = call("c1", TeacherTools.RECORD_PROPOSITION) {
-            put("statement", "Blue scatters most.")
-            putJsonArray("premise_ids") { add("p9") }
-        }
-        val client = ScriptedClient(ModelReply("", listOf(proposition)), ModelReply("Okay.", emptyList()))
-
-        val result = agent(client).run(start) {}
-
-        assertTrue(result.graph.propositions.isEmpty())
-        val error = result.session.messages.filterIsInstance<LhMessage.ToolResult>().single()
-        assertTrue(error.isError)
-        assertTrue("p9" in error.content)
     }
 
     @Test

@@ -6,6 +6,9 @@ import com.esum.learnfarmore.data.SecretStore
 import com.esum.learnfarmore.data.SessionRepository
 import com.esum.learnfarmore.data.SettingsRepository
 import com.esum.learnfarmore.domain.LhMessage
+import com.esum.learnfarmore.domain.PlanStep
+import com.esum.learnfarmore.domain.Session
+import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -32,11 +35,27 @@ class TeacherRunnerTest {
         var calls = 0
         override suspend fun complete(system: String, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
             calls++
-            if (messages.last() is LhMessage.ToolResult) return ModelReply("Noted.", emptyList())
-            val record = ToolCall("r1", TeacherTools.RECORD_PROPOSITION, buildJsonObject { put("statement", "Fact $calls") })
-            return ModelReply("", listOf(record))
+            if (tools.any { it.name == TeacherTools.RECORD_PROPOSITION }) {
+                val record = ToolCall("r$calls", TeacherTools.RECORD_PROPOSITION, buildJsonObject { put("statement", "Fact $calls") })
+                return ModelReply("", listOf(record))
+            }
+            return ModelReply("Noted.", emptyList())
         }
     }
+
+    /** A session whose plan is done, so the graph is extracted after its turn. */
+    private fun finishedSession(id: String) = Session(
+        id = id,
+        goal = "Goal $id",
+        createdAt = 0,
+        updatedAt = 0,
+        messages = listOf(
+            LhMessage.User("I want to understand"),
+            LhMessage.Assistant("", listOf(ToolCall("q$id", TeacherTools.ASK_QUESTION, buildJsonObject { put("prompt", "Why?"); put("purpose", "check") }))),
+            LhMessage.ToolResult("q$id", """{"answer":"Because","confidence":"CONFIDENT"}"""),
+        ),
+        plan = listOf(PlanStep("s1", "Step", status = StepStatus.DONE)),
+    )
 
     private val store = JsonFileStore(Path(SystemTemporaryDirectory, "lh-runner-${Uuid.random()}"), Json)
     private val sessions = SessionRepository(store)
@@ -51,8 +70,8 @@ class TeacherRunnerTest {
 
     @Test
     fun concurrentSessionsKeepEveryProposition() = runTest {
-        sessions.save(newSession("a", "Why is the sky blue?", 0))
-        sessions.save(newSession("b", "Why do magnets attract?", 0))
+        sessions.save(finishedSession("a"))
+        sessions.save(finishedSession("b"))
         val runner = runner()
 
         runner.start("a")
@@ -60,7 +79,7 @@ class TeacherRunnerTest {
         val states = runner.awaitIdle("a", "b")
 
         assertTrue(states.values.none { it.error != null })
-        assertEquals(listOf("p1", "p2"), graph.graph.value.propositions.map { it.id })
+        assertEquals(setOf("p1", "p2"), graph.graph.value.propositions.map { it.id }.toSet())
         assertEquals(setOf("a", "b"), graph.graph.value.propositions.map { it.sessionId }.toSet())
     }
 

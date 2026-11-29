@@ -1,0 +1,90 @@
+package com.esum.learnfarmore.agent
+
+import com.esum.learnfarmore.domain.KnowledgeGraph
+import com.esum.learnfarmore.domain.LhMessage
+import com.esum.learnfarmore.domain.Session
+import com.esum.learnfarmore.domain.StepStatus
+import com.esum.learnfarmore.domain.ToolCall
+
+/** Answered checks that must pass before the graph is extracted from the conversation. */
+const val CHECKS_PER_EXTRACTION = 3
+
+/** True when enough checks have passed, or the whole plan is done, since the last extraction. */
+fun Session.needsExtraction(): Boolean {
+    val checks = checkAnswersSince(graphedThrough)
+    if (checks == 0) return false
+    val planDone = plan.isNotEmpty() && plan.all { it.status == StepStatus.DONE }
+    return checks >= CHECKS_PER_EXTRACTION || planDone
+}
+
+private fun Session.checkAnswersSince(index: Int): Int {
+    val checkIds = messages.filterIsInstance<LhMessage.Assistant>().flatMap { it.toolCalls }
+        .filter { it.toQuestion()?.purpose == QuestionPurpose.CHECK }
+        .mapTo(HashSet()) { it.id }
+    return messages.drop(index).count { it is LhMessage.ToolResult && !it.isError && it.callId in checkIds }
+}
+
+/** Builds the knowledge graph from the conversation after the teacher has run, not during the lesson. */
+class GraphExtractor(
+    private val client: ModelClient,
+    private val clock: () -> Long,
+) {
+
+    /** Records the propositions the learner now holds from messages not yet extracted. */
+    suspend fun extract(session: Session, graph: KnowledgeGraph): KnowledgeGraph {
+        val reply = client.complete(
+            system = systemPrompt(graph),
+            messages = listOf(LhMessage.User(transcript(session.messages.drop(session.graphedThrough)))),
+            tools = listOf(TeacherTools.recordPropositionSpec),
+        )
+        return reply.toolCalls
+            .filter { it.name == TeacherTools.RECORD_PROPOSITION }
+            .fold(graph) { current, call -> record(call, current, session.id) }
+    }
+
+    private fun record(call: ToolCall, graph: KnowledgeGraph, sessionId: String): KnowledgeGraph {
+        val statement = call.arguments.string("statement")?.trim()
+        if (statement.isNullOrEmpty()) return graph
+        val premiseIds = call.arguments.strings("premise_ids")
+        if (graph.missingPremises(premiseIds).isNotEmpty()) return graph
+        return graph.add(statement, premiseIds, sessionId, clock()).first
+    }
+
+    private fun systemPrompt(graph: KnowledgeGraph): String = buildString {
+        appendLine(EXTRACTION.trim())
+        appendLine()
+        appendLine("## Propositions already in the graph")
+        val existing = graph.propositions.takeLast(MAX_EXISTING)
+        if (existing.isEmpty()) appendLine("None yet.") else existing.forEach { appendLine("- ${it.id}: ${it.statement}") }
+    }
+
+    private fun transcript(messages: List<LhMessage>): String {
+        val questionIds = messages.filterIsInstance<LhMessage.Assistant>().flatMap { it.toolCalls }
+            .filter { it.toQuestion() != null }
+            .mapTo(HashSet()) { it.id }
+        return buildString {
+            messages.forEach { message ->
+                when (message) {
+                    is LhMessage.User -> appendLine("Learner: ${message.text}")
+                    is LhMessage.Assistant -> {
+                        if (message.text.isNotBlank()) appendLine("Teacher: ${message.text}")
+                        message.toolCalls.mapNotNull { it.toQuestion() }.forEach { appendLine("Teacher asked: ${it.prompt}") }
+                    }
+                    is LhMessage.ToolResult -> {
+                        if (message.callId in questionIds) appendLine("Learner's answer: ${message.content}")
+                    }
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val MAX_EXISTING = 120
+
+        const val EXTRACTION = """
+You read a teaching conversation and record the propositions the learner now holds, using record_proposition.
+
+Record a claim only when the learner showed they hold it, such as a check or explanation they got right. A guess marked as a guess is not held. Each claim is one self-contained statement in plain words. List as premise_ids the existing propositions it follows from. Do not record a claim that is already in the graph. Record nothing if the learner holds nothing new. Write no text, only tool calls.
+"""
+    }
+}

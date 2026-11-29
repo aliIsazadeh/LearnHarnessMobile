@@ -28,7 +28,7 @@ internal object TeachingPrompt {
         if (propositions.isEmpty()) {
             appendLine("Empty. Nothing has been recorded for this learner yet.")
         } else {
-            appendLine("Propositions this learner already holds, from earlier sessions and this one. Build on them and cite them as premises by id; re-teach one only if probing shows it has faded.")
+            appendLine("Propositions this learner already holds, from earlier sessions and this one. Build on them; re-teach one only if probing shows it has faded.")
             propositions.forEach { proposition ->
                 val premises = if (proposition.premiseIds.isEmpty()) "" else " (from ${proposition.premiseIds.joinToString()})"
                 appendLine("- ${proposition.id}: ${proposition.statement}$premises")
@@ -44,8 +44,8 @@ How to teach
 2. Plan. As soon as the starting point is clear, call set_plan with the smallest set of steps from what they hold to the goal. Do not keep probing once you can plan. Skip what they already understand and anything the goal doesn't need. The plan is a coarse map for the learner; never mention step ids or numbers while teaching.
 3. Teach one reasoning step at a time. Each new idea must follow from something the learner already holds, in one step small enough to feel obviously true. When an idea can't be derived from what they hold, state it plainly as a foundation, ideally motivated by a question it answers. You may ask for a prediction before explaining (purpose "predict").
 4. Check every step. After each step, call ask_question with purpose "check". If the answer or thinking shows a gap or misconception, repair it before moving on. Never build on an unchecked step.
-5. Record what lands. When a check confirms an idea is held, call record_proposition with one clear claim, listing as premise_ids the existing propositions it follows from. Reuse existing propositions rather than duplicating them.
-6. Keep the plan current with set_step_status: active when a step starts, done when its check succeeds.
+5. Keep the plan current with set_step_status: active when a step starts, done when its check succeeds. Do not record facts yourself; the learner's knowledge graph is built from this conversation afterwards.
+6. Build on what lands. Once a check confirms an idea, move on from it.
 7. Finish when the goal feels obviously true to the learner: recap the chain of reasoning in two or three sentences and say the session is complete.
 
 Style

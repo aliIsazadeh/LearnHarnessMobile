@@ -12,6 +12,8 @@ data class Session(
     val updatedAt: Long,
     val messages: List<LhMessage> = emptyList(),
     val plan: List<PlanStep> = emptyList(),
+    /** Messages before this index have already been extracted into the knowledge graph. */
+    val graphedThrough: Int = 0,
 )
 
 @Serializable

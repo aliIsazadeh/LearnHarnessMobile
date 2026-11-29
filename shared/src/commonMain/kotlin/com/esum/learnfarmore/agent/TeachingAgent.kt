@@ -42,7 +42,6 @@ class TeachingAgent(
     internal fun apply(state: TeachingState, rawReply: ModelReply): TeachingState {
         val reply = withUniqueCallIds(rawReply, state.session.messages)
         var plan = state.session.plan
-        var graph = state.graph
         var questionPending = false
         var probes = state.session.messages.filterIsInstance<LhMessage.Assistant>()
             .flatMap { it.toolCalls }.count { it.toQuestion()?.purpose == QuestionPurpose.PROBE }
@@ -65,7 +64,6 @@ class TeachingAgent(
             val outcome = when (call.name) {
                 TeacherTools.SET_PLAN -> setPlan(call, plan).also { plan = it.plan ?: plan }
                 TeacherTools.SET_STEP_STATUS -> setStepStatus(call, plan).also { plan = it.plan ?: plan }
-                TeacherTools.RECORD_PROPOSITION -> recordProposition(call, graph, state.session.id).also { graph = it.graph ?: graph }
                 TeacherTools.ASK_QUESTION -> Outcome.error("A question needs a non-empty prompt.")
                 else -> Outcome.error("Unknown tool: ${call.name}")
             }
@@ -77,7 +75,7 @@ class TeachingAgent(
             plan = plan,
             updatedAt = clock(),
         )
-        return TeachingState(session, graph)
+        return TeachingState(session, state.graph)
     }
 
     /** Answers are matched to questions by call id, so ids must be unique across the whole session. */
@@ -125,21 +123,10 @@ class TeachingAgent(
         )
     }
 
-    private fun recordProposition(call: ToolCall, graph: KnowledgeGraph, sessionId: String): Outcome {
-        val statement = call.arguments.string("statement")?.trim()
-        if (statement.isNullOrEmpty()) return Outcome.error("statement is required.")
-        val premiseIds = call.arguments.strings("premise_ids")
-        val missing = graph.missingPremises(premiseIds)
-        if (missing.isNotEmpty()) return Outcome.error("Unknown premise ids: ${missing.joinToString()}. Use ids listed in the knowledge graph.")
-        val (updated, proposition) = graph.add(statement, premiseIds, sessionId, clock())
-        return Outcome("Recorded as ${proposition.id}.", graph = updated)
-    }
-
     private data class Outcome(
         val message: String,
         val isError: Boolean = false,
         val plan: List<PlanStep>? = null,
-        val graph: KnowledgeGraph? = null,
     ) {
         companion object {
             fun error(message: String) = Outcome(message, isError = true)

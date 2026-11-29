@@ -62,16 +62,18 @@ object TeacherTools {
                 "status" to stringSchema("New status.", enum = listOf("pending", "active", "done")),
             ),
         ),
-        ToolSpec(
-            name = RECORD_PROPOSITION,
-            description = "Add a proposition the learner now holds to their knowledge graph. Returns its id.",
-            parameters = objectSchema(
-                required = listOf("statement"),
-                "statement" to stringSchema("One self-contained claim, in plain words."),
-                "premise_ids" to arraySchema(
-                    stringSchema("Id of an existing proposition, e.g. p3."),
-                    "Existing propositions this one follows from.",
-                ),
+    )
+
+    /** Used only by [GraphExtractor]; the teacher does not record propositions during a lesson. */
+    val recordPropositionSpec = ToolSpec(
+        name = RECORD_PROPOSITION,
+        description = "Add a proposition the learner now holds to their knowledge graph. Returns its id.",
+        parameters = objectSchema(
+            required = listOf("statement"),
+            "statement" to stringSchema("One self-contained claim, in plain words."),
+            "premise_ids" to arraySchema(
+                stringSchema("Id of an existing proposition, e.g. p3."),
+                "Existing propositions this one follows from.",
             ),
         ),
     )

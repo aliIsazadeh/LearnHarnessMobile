@@ -64,9 +64,14 @@ class TeacherRunner(
         if (apiKey.isBlank() && provider.requiresApiKey()) {
             return RunState(error = "Add your API key in Settings to start teaching.", missingKey = true)
         }
-        TeachingAgent(clientFor(provider, apiKey), clock, maxProbes = provider.probeLimit).run(TeachingState(session, graph.graph.value)) { update ->
+        val client = clientFor(provider, apiKey)
+        val turn = TeachingAgent(client, clock, maxProbes = provider.probeLimit).run(TeachingState(session, graph.graph.value)) { update ->
             sessions.save(update.session)
-            if (update.graph != graph.graph.value) graph.save(update.graph)
+        }
+        if (turn.session.needsExtraction()) {
+            val extracted = GraphExtractor(client, clock).extract(turn.session, turn.graph)
+            if (extracted != turn.graph) graph.save(extracted)
+            sessions.save(turn.session.copy(graphedThrough = turn.session.messages.size))
         }
         return RunState()
     }
