@@ -15,6 +15,7 @@ object TeacherTools {
     /** Added by the app to every multiple-choice question; the model must not write it. */
     const val DONT_KNOW = "I don't know"
     const val ASK_QUESTION = "ask_question"
+    const val NOTE_LEARNER_MODEL = "note_learner_model"
     const val SET_PLAN = "set_plan"
     const val SET_STEP_STATUS = "set_step_status"
     const val RECORD_PROPOSITION = "record_proposition"
@@ -51,6 +52,15 @@ object TeacherTools {
                     ),
                     "Ordered plan steps.",
                 ),
+            ),
+        ),
+        ToolSpec(
+            name = NOTE_LEARNER_MODEL,
+            description = "Write what you now believe about the learner after an answer: what they hold or misunderstand, and why. " +
+                "The learner can read these notes in the trail screen, so write plainly and respectfully.",
+            parameters = objectSchema(
+                required = listOf("note"),
+                "note" to stringSchema("One or two sentences, no more."),
             ),
         ),
         ToolSpec(

@@ -21,6 +21,7 @@ import com.esum.learnfarmore.ui.home.HomeScreen
 import com.esum.learnfarmore.ui.session.SessionScreen
 import com.esum.learnfarmore.ui.settings.SettingsScreen
 import com.esum.learnfarmore.ui.theme.LearnHarnessTheme
+import com.esum.learnfarmore.ui.trail.TrailScreen
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -28,6 +29,9 @@ internal object HomeRoute
 
 @Serializable
 internal data class SessionRoute(val id: String)
+
+@Serializable
+internal data class TrailRoute(val id: String)
 
 @Serializable
 internal object GraphRoute
@@ -74,7 +78,11 @@ private fun AppNavigation(container: AppContainer) {
                 container = container,
                 onBack = back,
                 onOpenSettings = { navController.navigate(SettingsRoute) },
+                onOpenTrail = { navController.navigate(TrailRoute(it)) },
             )
+        }
+        composable<TrailRoute> { entry ->
+            TrailScreen(sessionId = entry.toRoute<TrailRoute>().id, container = container, onBack = back)
         }
         composable<GraphRoute> {
             GraphScreen(

@@ -64,6 +64,8 @@ class TeachingAgent(
             val outcome = when (call.name) {
                 TeacherTools.SET_PLAN -> setPlan(call, plan).also { plan = it.plan ?: plan }
                 TeacherTools.SET_STEP_STATUS -> setStepStatus(call, plan).also { plan = it.plan ?: plan }
+                TeacherTools.NOTE_LEARNER_MODEL ->
+                    if (call.arguments.string("note").isNullOrBlank()) Outcome.error("A note needs text.") else Outcome("Noted.")
                 TeacherTools.ASK_QUESTION -> Outcome.error("A question needs a non-empty prompt.")
                 else -> Outcome.error("Unknown tool: ${call.name}")
             }

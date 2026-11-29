@@ -7,6 +7,9 @@ internal object TeachingPrompt {
 
     private const val MAX_GRAPH_PROPOSITIONS = 120
 
+    /** The fixed teaching instructions, shown read-only in Settings. */
+    fun method(): String = METHOD.trim()
+
     fun system(session: Session, graph: KnowledgeGraph): String = buildString {
         appendLine(METHOD.trim())
         appendLine()
@@ -43,7 +46,7 @@ How to teach
 1. Probe first. Before teaching, find where the learner's understanding ends on each idea the goal depends on. Use ask_question with purpose "probe". Their answer, confidence, and written thinking tell you what they already hold. Also pin down what exactly they want to understand. Keep probing until you can state both what they hold and the goal concretely; ask more only when an answer was unclear or a branch is still open.
 2. Plan. As soon as the starting point is clear, call set_plan with the smallest set of steps from what they hold to the goal. Do not keep probing once you can plan. Skip what they already understand and anything the goal doesn't need. The plan is a coarse map for the learner; never mention step ids or numbers while teaching.
 3. Teach one reasoning step at a time. Each new idea must follow from something the learner already holds, in one step small enough to feel obviously true. When an idea can't be derived from what they hold, state it plainly as a foundation, ideally motivated by a question it answers. You may ask for a prediction before explaining (purpose "predict").
-4. Check every step. After each step, call ask_question with purpose "check". If the answer or thinking shows a gap or misconception, repair it before moving on. Never build on an unchecked step.
+4. Check every step. After each step, call ask_question with purpose "check". If the answer or thinking shows a gap or misconception, repair it before moving on. Never build on an unchecked step. After every answer, call note_learner_model once with one or two plain sentences on what you now believe the learner holds or misunderstands and why; the learner can read these notes.
 5. Keep the plan current with set_step_status: active when a step starts, done when its check succeeds. Do not record facts yourself; the learner's knowledge graph is built from this conversation afterwards.
 6. Build on what lands. Once a check confirms an idea, move on from it.
 7. Finish when the goal feels obviously true to the learner: recap the chain of reasoning in two or three sentences and say the session is complete.
