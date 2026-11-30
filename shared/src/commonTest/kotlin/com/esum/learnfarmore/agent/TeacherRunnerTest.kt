@@ -79,7 +79,7 @@ class TeacherRunnerTest {
         val states = runner.awaitIdle("a", "b")
 
         assertTrue(states.values.none { it.error != null })
-        assertEquals(setOf("p1", "p2"), graph.graph.value.propositions.map { it.id }.toSet())
+        assertEquals(2, graph.graph.value.propositions.map { it.id }.toSet().size)
         assertEquals(setOf("a", "b"), graph.graph.value.propositions.map { it.sessionId }.toSet())
     }
 

@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.esum.learnfarmore.AppContainer
 import com.esum.learnfarmore.data.ProviderKind
 import com.esum.learnfarmore.data.ProviderSettings
+import com.esum.learnfarmore.sync.SyncException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,8 +30,23 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
+    data class SyncUiState(
+        val connected: Boolean = false,
+        val userCode: String = "",
+        val verificationUri: String = "",
+        val repo: String = "",
+        val enabled: Boolean = false,
+        val lastSyncedAt: Long? = null,
+        val busy: Boolean = false,
+        val error: String? = null,
+    )
+
+    private val _sync = MutableStateFlow(SyncUiState())
+    val sync: StateFlow<SyncUiState> = _sync.asStateFlow()
+
     init {
         refreshStoredKey()
+        refreshSync()
     }
 
     fun setProvider(provider: ProviderKind) {
@@ -83,5 +100,78 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             val hasKey = !container.settings.apiKey(provider).isNullOrBlank()
             _state.update { if (it.provider == provider) it.copy(hasStoredKey = hasKey) else it }
         }
+    }
+
+    fun connectGitHub() = launchSync {
+        val code = container.github.requestDeviceCode()
+        _sync.update { it.copy(userCode = code.userCode, verificationUri = code.verificationUri) }
+        container.sync.saveToken(container.github.awaitToken(code))
+        _sync.update { it.copy(connected = true, userCode = "", verificationUri = "") }
+    }
+
+    fun saveRepo(value: String) = launchSync {
+        val repo = value.trim()
+        require(REPO_PATTERN.matches(repo)) { "Use the form owner/name." }
+        val token = container.sync.token() ?: throw SyncException("Connect GitHub first.")
+        val branch = container.github.defaultBranch(token, repo)
+        val current = container.sync.settings.value
+        container.sync.save(
+            current.copy(
+                repo = repo,
+                branch = branch,
+                remoteShas = if (repo == current.repo) current.remoteShas else emptyMap(),
+                lastSyncedAt = null,
+            ),
+        )
+        _sync.update { it.copy(repo = repo, lastSyncedAt = null) }
+    }
+
+    fun setSyncEnabled(enabled: Boolean) = launchSync {
+        val current = container.sync.settings.value
+        if (enabled && current.repo.isBlank()) throw SyncException("Choose a repository first.")
+        container.sync.save(current.copy(enabled = enabled))
+        _sync.update { it.copy(enabled = enabled) }
+    }
+
+    fun syncNow() = launchSync {
+        if (!container.sync.settings.value.enabled) throw SyncException("Turn on sync first.")
+        container.syncService.syncNow()
+        _sync.update { it.copy(lastSyncedAt = container.sync.settings.value.lastSyncedAt) }
+    }
+
+    fun disconnectGitHub() = launchSync {
+        container.sync.removeToken()
+        container.sync.save(container.sync.settings.value.copy(enabled = false, remoteShas = emptyMap(), lastSyncedAt = null))
+        _sync.update { it.copy(connected = false, enabled = false, lastSyncedAt = null, userCode = "", verificationUri = "") }
+    }
+
+    private fun refreshSync() {
+        viewModelScope.launch {
+            val settings = container.sync.settings.value
+            val connected = !container.sync.token().isNullOrBlank()
+            _sync.update {
+                it.copy(connected = connected, repo = settings.repo, enabled = settings.enabled, lastSyncedAt = settings.lastSyncedAt)
+            }
+        }
+    }
+
+    /** Runs a sync action, showing its failure message in the sync section instead of crashing. */
+    private fun launchSync(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            _sync.update { it.copy(busy = true, error = null) }
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _sync.update { it.copy(error = e.message ?: "Something went wrong.") }
+            } finally {
+                _sync.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    private companion object {
+        val REPO_PATTERN = Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
     }
 }
