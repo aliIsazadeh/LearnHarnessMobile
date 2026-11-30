@@ -46,7 +46,9 @@ class TeacherRunner(
             var result = RunState()
             try {
                 if (input != null) sessions.get(sessionId)?.let { sessions.save(input(it)) }
-                result = turnLock.withLock { teach(sessionId) }
+                result = turnLock.withLock {
+                    teach(sessionId) { _states.update { it + (sessionId to RunState()) } }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -58,7 +60,8 @@ class TeacherRunner(
         }
     }
 
-    private suspend fun teach(sessionId: String): RunState {
+    /** [onTeacherDone] lets the learner answer while the graph extraction call is still running. */
+    private suspend fun teach(sessionId: String, onTeacherDone: () -> Unit): RunState {
         val session = sessions.get(sessionId) ?: return RunState()
         val provider = settings.settings.value
         val apiKey = settings.apiKey(provider.provider).orEmpty()
@@ -69,10 +72,14 @@ class TeacherRunner(
         val turn = TeachingAgent(client, clock, maxProbes = provider.probeLimit).run(TeachingState(session, graph.graph.value)) { update ->
             sessions.save(update.session)
         }
+        onTeacherDone()
         if (turn.session.needsExtraction()) {
             val extracted = GraphExtractor(client, clock).extract(turn.session, turn.graph)
             if (extracted != turn.graph) graph.save(extracted)
-            sessions.save(turn.session.copy(graphedThrough = turn.session.messages.size))
+            // Re-read: the learner may have saved an answer while extraction ran.
+            sessions.get(sessionId)?.let { latest ->
+                sessions.save(latest.copy(graphedThrough = turn.session.messages.size))
+            }
         }
         return RunState()
     }
