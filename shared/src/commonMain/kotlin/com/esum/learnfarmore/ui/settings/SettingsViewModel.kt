@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.esum.learnfarmore.AppContainer
 import com.esum.learnfarmore.data.ProviderKind
 import com.esum.learnfarmore.data.ProviderSettings
+import com.esum.learnfarmore.data.SessionDisplayMode
 import com.esum.learnfarmore.sync.SyncException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,10 +24,19 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val hasStoredKey: Boolean = false,
         val savedCount: Int = 0,
         val probeLimit: String = "",
+        val defaultSessionMode: SessionDisplayMode = SessionDisplayMode.CARDS,
     )
 
     private val _state = MutableStateFlow(
-        container.settings.settings.value.let { UiState(it.provider, it.model, it.baseUrl, probeLimit = it.probeLimit?.toString().orEmpty()) }
+        container.settings.settings.value.let {
+            UiState(
+                provider = it.provider,
+                model = it.model,
+                baseUrl = it.baseUrl,
+                probeLimit = it.probeLimit?.toString().orEmpty(),
+                defaultSessionMode = it.defaultSessionMode,
+            )
+        }
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -69,6 +79,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setApiKey(value: String) = _state.update { it.copy(apiKey = value) }
 
+    fun setDefaultSessionMode(mode: SessionDisplayMode) = _state.update { it.copy(defaultSessionMode = mode) }
+
     fun save() {
         val current = _state.value
         viewModelScope.launch {
@@ -78,6 +90,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                     model = current.model.trim().ifEmpty { current.provider.defaultModel },
                     baseUrl = current.baseUrl.trim(),
                     probeLimit = current.probeLimit.toIntOrNull()?.takeIf { it > 0 },
+                    defaultSessionMode = current.defaultSessionMode,
                 ),
                 apiKey = current.apiKey.ifBlank { null },
             )
