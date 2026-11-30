@@ -14,7 +14,15 @@ data class Session(
     val plan: List<PlanStep> = emptyList(),
     /** Messages before this index have already been extracted into the knowledge graph. */
     val graphedThrough: Int = 0,
+    /** Probing and teaching are separate agents; sessions saved before the split are treated as teaching once planned. */
+    val phase: SessionPhase = SessionPhase.PROBING,
+    /** What the prober learned. The teacher starts from this and only sees messages from [teachingFrom] on. */
+    val probeSummary: String = "",
+    val teachingFrom: Int = 0,
 )
+
+@Serializable
+enum class SessionPhase { PROBING, TEACHING }
 
 @Serializable
 sealed interface LhMessage {

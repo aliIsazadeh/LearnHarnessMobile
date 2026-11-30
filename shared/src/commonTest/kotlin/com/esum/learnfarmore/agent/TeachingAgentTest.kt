@@ -4,6 +4,7 @@ import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.KnowledgeGraph
 import com.esum.learnfarmore.domain.LearnerAnswer
 import com.esum.learnfarmore.domain.LhMessage
+import com.esum.learnfarmore.domain.SessionPhase
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
 import kotlinx.coroutines.test.runTest
@@ -25,6 +26,9 @@ class TeachingAgentTest {
     private val json = Json
     private var now = 1_000L
     private val start = TeachingState(newSession("s1", "Why is the sky blue?", 0), KnowledgeGraph())
+    private val teachingStart = start.copy(
+        session = start.session.copy(phase = SessionPhase.TEACHING, probeSummary = "Knows light is a wave.", teachingFrom = 1),
+    )
 
     private class ScriptedClient(vararg replies: ModelReply) : ModelClient {
         private val queue = ArrayDeque(replies.toList())
@@ -76,7 +80,7 @@ class TeachingAgentTest {
         )
         val updates = mutableListOf<TeachingState>()
 
-        val result = agent(client).run(start) { updates += it }
+        val result = agent(client).run(teachingStart) { updates += it }
 
         assertEquals(2, client.requests.size)
         assertEquals(2, updates.size)
@@ -145,7 +149,7 @@ class TeachingAgentTest {
         val active = call("c2", TeacherTools.SET_STEP_STATUS) { put("step_id", "s1"); put("status", "active") }
         val client = ScriptedClient(ModelReply("", listOf(plan, active)), ModelReply("Go on.", emptyList()))
 
-        val result = agent(client).run(start) {}
+        val result = agent(client).run(teachingStart) {}
 
         assertEquals(StepStatus.ACTIVE, result.session.plan.single().status)
     }
@@ -177,6 +181,76 @@ class TeachingAgentTest {
         assertEquals("q2", refused.callId)
         assertTrue(refused.isError)
         assertEquals(SessionStatus.AwaitingLearner, second.session.status())
+    }
+
+    @Test
+    fun probeDoneHandsOffToTeacherWithOnlyTheSummary() = runTest {
+        val done = call("d1", TeacherTools.PROBE_DONE) { put("summary", "Knows light is a wave; wants to know why scattering favors blue.") }
+        val plan = call("p1", TeacherTools.SET_PLAN) {
+            putJsonArray("steps") { addJsonObject { put("id", "s1"); put("title", "Short waves scatter more") } }
+        }
+        val client = ScriptedClient(
+            ModelReply("", listOf(question("q1", "What is light?"))),
+            ModelReply("", listOf(done)),
+            ModelReply("", listOf(plan)),
+            ModelReply("Here is the first step.", emptyList()),
+        )
+        val first = agent(client).run(start) {}
+        val pending = assertIs<SessionStatus.AwaitingAnswer>(first.session.status()).question
+        val answered = first.session.withAnswer(pending, LearnerAnswer("A wave", confidence = Confidence.CONFIDENT), json, now)
+
+        val result = agent(client).run(first.copy(session = answered)) {}
+
+        assertEquals(SessionPhase.TEACHING, result.session.phase)
+        assertEquals(listOf("s1"), result.session.plan.map { it.id })
+        val teacherRequest = client.requests[2]
+        assertEquals(1, teacherRequest.size)
+        assertTrue((teacherRequest.single() as LhMessage.User).text.contains("wants to know why scattering favors blue"))
+        assertTrue(client.requests[3].none { it is LhMessage.ToolResult && it.callId == "q1" })
+    }
+
+    @Test
+    fun planningBeforeProbeDoneIsRejected() = runTest {
+        val plan = call("p1", TeacherTools.SET_PLAN) {
+            putJsonArray("steps") { addJsonObject { put("id", "s1"); put("title", "Anything") } }
+        }
+        val client = ScriptedClient(ModelReply("", listOf(plan)), ModelReply("Let me probe first.", emptyList()))
+
+        val result = agent(client).run(start) {}
+
+        assertTrue(result.session.plan.isEmpty())
+        assertTrue(result.session.messages.filterIsInstance<LhMessage.ToolResult>().first().isError)
+        assertEquals(SessionPhase.PROBING, result.session.phase)
+    }
+
+    @Test
+    fun probeLimitForcesProbeDone() = runTest {
+        val client = ScriptedClient(
+            ModelReply("", listOf(question("q1", "First?"))),
+            ModelReply("", listOf(question("q2", "Second?"))),
+            ModelReply("Wrapping up.", emptyList()),
+        )
+        val first = agent(client, maxProbes = 1).run(start) {}
+        val pending = assertIs<SessionStatus.AwaitingAnswer>(first.session.status()).question
+        val answered = first.session.withAnswer(pending, LearnerAnswer("A", confidence = Confidence.CONFIDENT), json, now)
+
+        val second = agent(client, maxProbes = 1).run(first.copy(session = answered)) {}
+
+        val refused = second.session.messages.filterIsInstance<LhMessage.ToolResult>().last()
+        assertTrue(refused.isError)
+        assertTrue("probe_done" in refused.content)
+    }
+
+    @Test
+    fun displayOptionsAreStableAndEndWithDontKnow() {
+        val question = Question("q9", "Why?", QuestionPurpose.CHECK, listOf("a", "b", "c", "d"))
+
+        val shown = question.displayOptions()
+
+        assertEquals(shown, question.displayOptions())
+        assertEquals(listOf("a", "b", "c", "d"), shown.dropLast(1).sorted())
+        assertEquals(TeacherTools.DONT_KNOW, shown.last())
+        assertTrue(Question("q9", "Why?", QuestionPurpose.CHECK, emptyList()).displayOptions().isEmpty())
     }
 
     @Test
