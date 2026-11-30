@@ -59,8 +59,11 @@ class TranscriptAndLayoutTest {
     @Test
     fun layoutFitsAndSeparatesNodes() {
         var graph = KnowledgeGraph()
+        var previousId: String? = null
         repeat(12) { i ->
-            graph = graph.add("Idea $i", if (i == 0) emptyList() else listOf("p$i"), "s", i.toLong()).first
+            val (next, proposition) = graph.add("Idea $i", listOfNotNull(previousId), "s", i.toLong())
+            graph = next
+            previousId = proposition.id
         }
 
         val positions = layoutGraph(graph)

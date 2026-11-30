@@ -29,11 +29,10 @@ class PracticeAgentTest {
         ToolCall(id, name, buildJsonObject(arguments))
 
     private fun practiceState(): TeachingState {
-        var graph = KnowledgeGraph()
-        val (g1, p1) = graph.add("Light is a wave", emptyList(), "s0", 1L)
-        graph = g1
-        val session = newPracticeSession("p1", listOf(p1.id), graph, 0L)
-        return TeachingState(session, graph)
+        val graph = KnowledgeGraph()
+        val (withIdea, idea) = graph.add("Light is a wave", emptyList(), "s0", 1L)
+        val session = newPracticeSession("p1", listOf(idea.id), withIdea, 0L)
+        return TeachingState(session, withIdea)
     }
 
     @Test
@@ -50,6 +49,7 @@ class PracticeAgentTest {
                     },
                 ),
             ),
+            ModelReply("Go on.", emptyList()),
         )
 
         val result = agent(client).run(start) {}
@@ -64,6 +64,7 @@ class PracticeAgentTest {
         val start = practiceState()
         val client = ScriptedClient(
             ModelReply("", listOf(call("h1", TeacherTools.GIVE_HINT) { put("hint", "Think about interference.") })),
+            ModelReply("Go on.", emptyList()),
         )
 
         val result = agent(client).run(start) {}
@@ -86,6 +87,7 @@ class PracticeAgentTest {
                     },
                 ),
             ),
+            ModelReply("Go on.", emptyList()),
         )
 
         val result = agent(client).run(start) {}
