@@ -20,6 +20,10 @@ data class PlanNode(val id: String, val title: String, val status: StepStatus, v
 
 fun planNodeId(sessionId: String, stepId: String) = "plan:$sessionId:$stepId"
 
+/** The session a plan node id belongs to, or null for a proposition id. */
+fun planSessionId(nodeId: String): String? =
+    if (nodeId.startsWith("plan:")) nodeId.removePrefix("plan:").substringBefore(':') else null
+
 /** Plan steps of every session, including finished ones, so their done status stays visible. */
 fun planNodesOf(sessions: List<Session>): List<PlanNode> = sessions
     .flatMap { session ->

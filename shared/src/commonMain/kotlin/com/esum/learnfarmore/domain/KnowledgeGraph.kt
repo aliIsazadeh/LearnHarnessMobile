@@ -9,6 +9,8 @@ data class Proposition(
     val premiseIds: List<String> = emptyList(),
     val sessionId: String,
     val createdAt: Long,
+    /** Call ids of the questions whose answers showed the learner holds this. Empty for older graphs. */
+    val evidence: List<String> = emptyList(),
 )
 
 @Serializable
@@ -20,7 +22,33 @@ data class KnowledgeGraph(val propositions: List<Proposition> = emptyList()) {
 
     fun missingPremises(premiseIds: List<String>): List<String> = premiseIds.filter { byId(it) == null }
 
-    fun add(statement: String, premiseIds: List<String>, sessionId: String, createdAt: Long): Pair<KnowledgeGraph, Proposition> {
+    /** The proposition and everything it rests on, foundations first. Cycles are tolerated. */
+    fun chainTo(id: String): List<Proposition> {
+        val ordered = LinkedHashSet<String>()
+        fun visit(current: String, path: Set<String>) {
+            if (current in ordered || current in path) return
+            val node = byId(current) ?: return
+            node.premiseIds.forEach { visit(it, path + current) }
+            ordered += current
+        }
+        visit(id, emptySet())
+        return ordered.mapNotNull(::byId)
+    }
+
+    /** Only propositions from [sessionId] when set; only those with no premises when [foundationsOnly]. */
+    fun filtered(sessionId: String?, foundationsOnly: Boolean): KnowledgeGraph = copy(
+        propositions = propositions.filter {
+            (sessionId == null || it.sessionId == sessionId) && (!foundationsOnly || it.premiseIds.isEmpty())
+        },
+    )
+
+    fun add(
+        statement: String,
+        premiseIds: List<String>,
+        sessionId: String,
+        createdAt: Long,
+        evidence: List<String> = emptyList(),
+    ): Pair<KnowledgeGraph, Proposition> {
         require(statement.isNotBlank()) { "Statement must not be blank" }
         val missing = missingPremises(premiseIds)
         require(missing.isEmpty()) { "Unknown premise ids: ${missing.joinToString()}" }
@@ -30,6 +58,7 @@ data class KnowledgeGraph(val propositions: List<Proposition> = emptyList()) {
             premiseIds = premiseIds.distinct(),
             sessionId = sessionId,
             createdAt = createdAt,
+            evidence = evidence.distinct(),
         )
         return copy(propositions = propositions + proposition) to proposition
     }
