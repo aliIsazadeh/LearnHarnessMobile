@@ -41,6 +41,8 @@ import com.esum.learnfarmore.agent.Question
 import com.esum.learnfarmore.agent.displayOptions
 import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.LearnerAnswer
+import com.esum.learnfarmore.ui.session.AnswerFeedbackBanner
+import com.esum.learnfarmore.ui.session.answerFeedback
 import com.esum.learnfarmore.ui.session.confidenceLabel
 import com.esum.learnfarmore.ui.session.optionsWithDontKnow
 import com.esum.learnfarmore.ui.session.purposeLabel
@@ -217,6 +219,7 @@ fun AnsweredQuestionCard(
                     color = colors.onPrimaryContainer,
                 )
             }
+            answerFeedback(question, answer)?.let { AnswerFeedbackBanner(it) }
             AnimatedVisibility(visible = expanded && answer.thinking.isNotBlank()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     HorizontalDivider(color = colors.outlineVariant)

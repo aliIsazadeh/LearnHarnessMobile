@@ -436,6 +436,7 @@ private fun QuestionCard(question: Question, answer: LearnerAnswer?) {
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                 )
+                answerFeedback(question, answer)?.let { AnswerFeedbackBanner(it) }
                 if (answer.thinking.isNotBlank()) {
                     Text(
                         text = answer.thinking,
