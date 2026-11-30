@@ -149,7 +149,8 @@ fun SessionScreen(
             }
         } else {
             val items = remember(session.messages) { session.transcript(container.json) }
-            val status = session.status()
+            val status = remember(session) { session.status() }
+            val summary = remember(session, items) { session.summary(items) }
             val error = state.error
 
             Column(
@@ -159,7 +160,7 @@ fun SessionScreen(
                     .consumeWindowInsets(padding)
                     .imePadding(),
             ) {
-                session.summary(items)?.let { SessionSummaryStrip(it) }
+                summary?.let { SessionSummaryStrip(it) }
                 Crossfade(
                     targetState = state.displayMode,
                     animationSpec = tween(150),

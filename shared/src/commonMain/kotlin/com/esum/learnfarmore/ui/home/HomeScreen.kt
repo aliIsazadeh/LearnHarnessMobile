@@ -92,6 +92,10 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     var showNewSession by rememberSaveable { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Session?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val visible = remember(sessions, query) { sessions.filter { matchesSessionQuery(it, query) } }
+    val progress = remember(sessions, graph) { homeProgress(sessions, graph.propositions.size) }
+    val now = container.clock()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -152,10 +156,31 @@ fun HomeScreen(
             if (sessions.isEmpty()) {
                 item { EmptyState(onStartSession = { showNewSession = true }) }
             } else {
+                item { ProgressCard(progress.line()) }
                 item { SessionsHeader(count = sessions.size) }
-                items(sessions, key = { it.id }) { session ->
+                item {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Search sessions") },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
+                    )
+                }
+                if (visible.isEmpty()) {
+                    item {
+                        Text(
+                            text = "No sessions match \"${query.trim()}\".",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                items(visible, key = { it.id }) { session ->
                     SessionRow(
                         session = session,
+                        lastActivity = lastActivityLabel(session.updatedAt, now),
                         onClick = { onOpenSession(session.id) },
                         onDelete = { pendingDelete = session },
                     )
@@ -302,6 +327,21 @@ private fun EmptyState(onStartSession: () -> Unit) {
 }
 
 @Composable
+private fun ProgressCard(line: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Text(
+            text = line,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+    }
+}
+
+@Composable
 private fun SessionsHeader(count: Int) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -330,6 +370,7 @@ private fun SessionsHeader(count: Int) {
 @Composable
 private fun SessionRow(
     session: Session,
+    lastActivity: String,
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -418,7 +459,7 @@ private fun SessionRow(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = progressLabel(session),
+                        text = "${progressLabel(session)} · $lastActivity",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

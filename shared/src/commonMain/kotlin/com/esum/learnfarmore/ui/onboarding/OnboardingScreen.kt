@@ -32,15 +32,15 @@ internal data class OnboardingPage(val title: String, val body: String)
 internal val onboardingPages = listOf(
     OnboardingPage(
         "Learn by being questioned",
-        "Name what you want to understand. The teacher first probes what you already know, then teaches through questions instead of lectures.",
-    ),
-    OnboardingPage(
-        "Say how sure you are",
-        "Every answer carries a confidence: guess, unsure, or confident. Lucky guesses and shaky ideas show up, and Practice drills them.",
+        "Name what you want to understand. The teacher first probes what you already know, then teaches through questions. Rate each answer's confidence so shaky ideas get practiced.",
     ),
     OnboardingPage(
         "Bring your own API key",
-        "Your key stays on this device and is only sent to the provider you pick. Add it in Settings to begin.",
+        "Add a key from your model provider in Settings. It's stored encrypted on this device and sent only to that provider.",
+    ),
+    OnboardingPage(
+        "Your data stays on this device",
+        "Sessions and your knowledge graph are saved locally. They leave the device only if you turn on GitHub sync, and model calls go only to your provider.",
     ),
 )
 

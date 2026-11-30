@@ -3,18 +3,28 @@ package com.esum.learnfarmore.ui
 import com.esum.learnfarmore.agent.ModelException
 import com.esum.learnfarmore.agent.Question
 import com.esum.learnfarmore.agent.QuestionPurpose
+import com.esum.learnfarmore.agent.TeacherTools
 import com.esum.learnfarmore.agent.friendlyError
 import com.esum.learnfarmore.agent.newSession
 import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.LearnerAnswer
+import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.PracticeOutcome
 import com.esum.learnfarmore.domain.PracticeResult
 import com.esum.learnfarmore.domain.SessionKind
 import com.esum.learnfarmore.domain.StepStatus
+import com.esum.learnfarmore.domain.ToolCall
+import com.esum.learnfarmore.ui.home.checksAnswered
+import com.esum.learnfarmore.ui.home.homeProgress
+import com.esum.learnfarmore.ui.home.lastActivityLabel
+import com.esum.learnfarmore.ui.home.matchesSessionQuery
+import com.esum.learnfarmore.ui.onboarding.onboardingPages
 import com.esum.learnfarmore.ui.onboarding.shouldShowOnboarding
 import com.esum.learnfarmore.ui.session.TranscriptItem
 import com.esum.learnfarmore.ui.session.summary
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -93,6 +103,52 @@ class PolishTest {
 
         val finished = session.copy(practiceResults = session.practiceResults + PracticeResult("y", PracticeOutcome.FAILED))
         assertTrue(assertNotNull(finished.summary(emptyList())).headline.contains("1 of 2 passed"))
+    }
+
+    private fun checkCall(id: String, answered: Boolean, purpose: String = "check"): Pair<LhMessage, LhMessage?> {
+        val call = ToolCall(id, TeacherTools.ASK_QUESTION, buildJsonObject {
+            put("prompt", "Why?")
+            put("purpose", purpose)
+        })
+        return LhMessage.Assistant("", listOf(call)) to
+            if (answered) LhMessage.ToolResult(id, """{"answer":"x","confidence":"CONFIDENT"}""") else null
+    }
+
+    @Test
+    fun checksAnsweredCountsOnlyAnsweredChecks() {
+        val (c1, r1) = checkCall("c1", answered = true)
+        val (c2, _) = checkCall("c2", answered = false)
+        val (c3, r3) = checkCall("c3", answered = true, purpose = "probe")
+        val session = newSession("s1", "Goal", 0).copy(
+            messages = listOfNotNull(c1, r1, c2, c3, r3),
+        )
+
+        assertEquals(1, session.checksAnswered())
+        assertEquals(1, homeProgress(listOf(session), ideas = 3).checksAnswered)
+        assertEquals("1 session · 3 ideas held · 1 check answered", homeProgress(listOf(session), ideas = 3).line())
+    }
+
+    @Test
+    fun lastActivityReadsNaturally() {
+        val now = 10 * 24 * 60 * 60_000L
+        assertEquals("Just now", lastActivityLabel(now - 5_000, now))
+        assertEquals("5 min ago", lastActivityLabel(now - 5 * 60_000, now))
+        assertEquals("3 h ago", lastActivityLabel(now - 3 * 60 * 60_000, now))
+        assertEquals("2 d ago", lastActivityLabel(now - 2 * 24 * 60 * 60_000, now))
+    }
+
+    @Test
+    fun searchMatchesGoalIgnoringCase() {
+        val session = newSession("s1", "Why does ice float?", 0)
+        assertTrue(matchesSessionQuery(session, ""))
+        assertTrue(matchesSessionQuery(session, "ICE"))
+        assertFalse(matchesSessionQuery(session, "AVL"))
+    }
+
+    @Test
+    fun onboardingHasHowItWorksKeyAndPrivacyScreens() {
+        assertEquals(3, onboardingPages.size)
+        assertTrue(onboardingPages.last().title.contains("device"))
     }
 
     @Test
