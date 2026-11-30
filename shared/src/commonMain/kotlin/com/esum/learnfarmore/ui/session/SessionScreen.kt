@@ -159,6 +159,7 @@ fun SessionScreen(
                     .consumeWindowInsets(padding)
                     .imePadding(),
             ) {
+                session.summary(items)?.let { SessionSummaryStrip(it) }
                 Crossfade(
                     targetState = state.displayMode,
                     animationSpec = tween(150),

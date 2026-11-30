@@ -39,7 +39,7 @@ class OpenAiCompatibleClient(
             setBody(TextContent(buildRequest(model, system, messages, tools).toString(), ContentType.Application.Json))
         }
         val body = response.bodyAsText()
-        if (!response.status.isSuccess()) throw ModelException(providerErrorMessage(json, response.status, body))
+        if (!response.status.isSuccess()) throw ModelException(providerErrorMessage(json, response.status, body), response.status.value)
         return parseResponse(json, body)
     }
 
