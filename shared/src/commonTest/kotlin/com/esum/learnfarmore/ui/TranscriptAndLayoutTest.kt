@@ -60,8 +60,7 @@ class TranscriptAndLayoutTest {
     fun layoutFitsAndSeparatesNodes() {
         var graph = KnowledgeGraph()
         repeat(12) { i ->
-            val premises = graph.propositions.lastOrNull()?.let { listOf(it.id) } ?: emptyList()
-            graph = graph.add("Idea $i", premises, "s", i.toLong()).first
+            graph = graph.add("Idea $i", if (i == 0) emptyList() else listOf("p$i"), "s", i.toLong()).first
         }
 
         val positions = layoutGraph(graph)

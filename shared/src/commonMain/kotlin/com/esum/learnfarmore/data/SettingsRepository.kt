@@ -16,6 +16,12 @@ enum class ProviderKind(val defaultModel: String) {
 }
 
 @Serializable
+enum class SessionDisplayMode {
+    CHAT,
+    CARDS,
+}
+
+@Serializable
 data class ProviderSettings(
     val provider: ProviderKind = ProviderKind.ANTHROPIC,
     val model: String = ProviderKind.ANTHROPIC.defaultModel,
@@ -23,6 +29,7 @@ data class ProviderSettings(
     val baseUrl: String = "",
     /** Testing flag: caps probe questions per session. Null lets the teacher decide when probing is done. */
     val probeLimit: Int? = null,
+    val defaultSessionMode: SessionDisplayMode = SessionDisplayMode.CARDS,
 ) {
     /** Only a custom OpenAI-compatible endpoint (for example a local server) may run without a key. */
     fun requiresApiKey(): Boolean = provider != ProviderKind.OPENAI_COMPATIBLE || baseUrl.isBlank()

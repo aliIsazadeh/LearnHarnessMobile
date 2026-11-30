@@ -1,129 +1,254 @@
 package com.esum.learnfarmore.ui.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.esum.learnfarmore.AppContainer
 import com.esum.learnfarmore.agent.TeachingPrompt
 import com.esum.learnfarmore.data.ProviderKind
+import com.esum.learnfarmore.data.SessionDisplayMode
 import kotlin.time.Instant
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
     val viewModel = viewModel { SettingsViewModel(container) }
     val state by viewModel.state.collectAsState()
     val snackbar = remember { SnackbarHostState() }
+    var showApiKey by rememberSaveable { mutableStateOf(false) }
+    var showPrompt by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.savedCount) {
-        if (state.savedCount > 0) snackbar.showSnackbar("Saved")
+        if (state.savedCount > 0) snackbar.showSnackbar("Settings saved")
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
                 title = { Text("Settings") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = {
+            SnackbarHost(snackbar) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = MaterialTheme.shapes.medium,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
+        },
     ) { padding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("Model provider", style = MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ProviderKind.entries.forEach { provider ->
-                    FilterChip(
-                        selected = state.provider == provider,
-                        onClick = { viewModel.setProvider(provider) },
-                        label = { Text(providerLabel(provider)) },
-                    )
+            LocalStorageBanner()
+
+            SettingsSectionCard(title = "Model provider") {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ProviderKind.entries.forEach { provider ->
+                        val selected = state.provider == provider
+                        FilterChip(
+                            selected = selected,
+                            onClick = { viewModel.setProvider(provider) },
+                            label = { Text(providerLabel(provider)) },
+                            leadingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = state.model,
+                    onValueChange = viewModel::setModel,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Model") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+                )
+                OutlinedTextField(
+                    value = state.baseUrl,
+                    onValueChange = viewModel::setBaseUrl,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Endpoint (optional)") },
+                    supportingText = { Text(endpointHint(state.provider)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+                )
+                OutlinedTextField(
+                    value = state.probeLimit,
+                    onValueChange = viewModel::setProbeLimit,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Probe question limit (testing)") },
+                    supportingText = { Text("Blank lets the teacher decide when probing is done.") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            }
+
+            SettingsSectionCard(title = "Security & credentials") {
+                OutlinedTextField(
+                    value = state.apiKey,
+                    onValueChange = viewModel::setApiKey,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("API key") },
+                    placeholder = {
+                        Text(if (state.hasStoredKey) "Saved. Enter a new key to replace it." else "Paste your key")
+                    },
+                    supportingText = { Text("Stored encrypted on this device and sent only to your provider.") },
+                    singleLine = true,
+                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton(onClick = { showApiKey = !showApiKey }) {
+                            Text(if (showApiKey) "Hide" else "Show")
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+                )
+                if (state.hasStoredKey) {
+                    TextButton(
+                        onClick = viewModel::removeKey,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Remove saved key")
+                    }
                 }
             }
-            OutlinedTextField(
-                value = state.model,
-                onValueChange = viewModel::setModel,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Model") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
-            )
-            OutlinedTextField(
-                value = state.baseUrl,
-                onValueChange = viewModel::setBaseUrl,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Endpoint (optional)") },
-                supportingText = { Text(endpointHint(state.provider)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
-            )
-            OutlinedTextField(
-                value = state.probeLimit,
-                onValueChange = viewModel::setProbeLimit,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Probe question limit (testing)") },
-                supportingText = { Text("Blank lets the teacher decide when probing is done.") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            )
-            OutlinedTextField(
-                value = state.apiKey,
-                onValueChange = viewModel::setApiKey,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("API key") },
-                placeholder = { Text(if (state.hasStoredKey) "Saved. Enter a new key to replace it." else "Paste your key") },
-                supportingText = { Text("Stored encrypted on this device and sent only to your provider.") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
-            )
-            if (state.hasStoredKey) {
-                TextButton(onClick = viewModel::removeKey) { Text("Remove saved key") }
+
+            SettingsSectionCard(title = "Study preferences") {
+                Text(
+                    text = "Default session view",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val modes = listOf(
+                    SessionDisplayMode.CARDS to "Cards",
+                    SessionDisplayMode.CHAT to "Chat",
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    modes.forEachIndexed { index, (mode, label) ->
+                        SegmentedButton(
+                            selected = state.defaultSessionMode == mode,
+                            onClick = { viewModel.setDefaultSessionMode(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size),
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                inactiveContainerColor = MaterialTheme.colorScheme.surface,
+                                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        ) {
+                            Text(label)
+                        }
+                    }
+                }
             }
-            Button(onClick = viewModel::save, modifier = Modifier.fillMaxWidth()) { Text("Save") }
-            var showPrompt by remember { mutableStateOf(false) }
+
+            Button(
+                onClick = viewModel::save,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                Text("Save", style = MaterialTheme.typography.labelLarge)
+            }
             TextButton(onClick = { showPrompt = true }) { Text("View the teacher's instructions") }
             if (showPrompt) {
                 AlertDialog(
@@ -140,8 +265,9 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                 )
             }
 
-            HorizontalDivider()
-            GitHubSyncSection(viewModel)
+            SettingsSectionCard(title = "GitHub sync") {
+                GitHubSyncSection(viewModel)
+            }
         }
     }
 }
@@ -152,7 +278,6 @@ private fun GitHubSyncSection(viewModel: SettingsViewModel) {
     val uriHandler = LocalUriHandler.current
     var repoInput by remember(sync.repo) { mutableStateOf(sync.repo) }
 
-    Text("GitHub sync", style = MaterialTheme.typography.titleSmall)
     Text(
         "Uploads your chats and learning graph to a GitHub repository you choose. Use a private repository.",
         style = MaterialTheme.typography.bodySmall,
@@ -190,13 +315,63 @@ private fun GitHubSyncSection(viewModel: SettingsViewModel) {
     sync.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
-private fun providerLabel(provider: ProviderKind) = when (provider) {
+@Composable
+private fun LocalStorageBanner() {
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Lock,
+                contentDescription = null,
+                modifier = Modifier.padding(top = 2.dp).size(20.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Private to this device", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Your API keys, model choices, and study preferences stay encrypted locally on this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            content()
+        }
+    }
+}
+
+internal fun providerLabel(provider: ProviderKind): String = when (provider) {
     ProviderKind.ANTHROPIC -> "Anthropic"
     ProviderKind.OPENAI_COMPATIBLE -> "OpenAI-compatible"
     ProviderKind.GROK -> "Grok"
 }
 
-private fun endpointHint(provider: ProviderKind) = when (provider) {
+internal fun endpointHint(provider: ProviderKind): String = when (provider) {
     ProviderKind.ANTHROPIC -> "Leave empty for api.anthropic.com."
     ProviderKind.OPENAI_COMPATIBLE ->
         "Leave empty for api.openai.com, or enter any compatible HTTPS base URL such as https://openrouter.ai/api/v1."
