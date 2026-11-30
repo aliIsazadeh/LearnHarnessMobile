@@ -16,6 +16,7 @@ import io.ktor.http.parameters
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -112,8 +113,12 @@ class GitHubSync(private val http: HttpClient, private val json: Json) {
         return Base64.Mime.decode(content).decodeToString()
     }
 
-    /** Creates a tree on top of [base] with [files] as inline content. Returns the same sha when nothing changed. */
-    suspend fun createTree(token: String, repo: String, base: String, files: Map<String, String>): String =
+    /** Whether [repo] is private. Chats are uploaded, so public repositories must be refused. */
+    suspend fun isPrivate(token: String, repo: String): Boolean =
+        call(token, HttpMethod.Get, "/repos/$repo").string("private").toBoolean()
+
+    /** Creates a tree on top of [base]: [files] as inline content, [deleted] paths removed. */
+    suspend fun createTree(token: String, repo: String, base: String, files: Map<String, String>, deleted: Collection<String>): String =
         call(token, HttpMethod.Post, "/repos/$repo/git/trees", buildJsonObject {
             put("base_tree", base)
             putJsonArray("tree") {
@@ -123,6 +128,14 @@ class GitHubSync(private val http: HttpClient, private val json: Json) {
                         put("mode", "100644")
                         put("type", "blob")
                         put("content", content)
+                    })
+                }
+                deleted.forEach { path ->
+                    add(buildJsonObject {
+                        put("path", path)
+                        put("mode", "100644")
+                        put("type", "blob")
+                        put("sha", JsonNull)
                     })
                 }
             }

@@ -113,6 +113,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val repo = value.trim()
         require(REPO_PATTERN.matches(repo)) { "Use the form owner/name." }
         val token = container.sync.token() ?: throw SyncException("Connect GitHub first.")
+        if (!container.github.isPrivate(token, repo)) throw SyncException("Use a private repository. Chats are uploaded to it.")
         val branch = container.github.defaultBranch(token, repo)
         val current = container.sync.settings.value
         container.sync.save(

@@ -38,7 +38,9 @@ class SyncService(
         val remote = github.listFiles(token, repo, baseTree)
         pull(token, repo, remote, known)
 
-        val newTree = github.createTree(token, repo, baseTree, localFiles())
+        val local = localFiles()
+        val deleted = known.keys.filter { it.startsWith(SESSIONS_DIR) && it !in local && it in remote }
+        val newTree = github.createTree(token, repo, baseTree, local, deleted)
         if (newTree == baseTree) return remote
         val commit = github.createCommit(token, repo, head, newTree, "Sync LearnHarness learning data")
         github.moveBranch(token, repo, branch, commit)
@@ -49,6 +51,10 @@ class SyncService(
         val changed = remote.filter { (path, sha) ->
             known[path] != sha && (path == GRAPH_PATH || path.startsWith(SESSIONS_DIR))
         }
+
+        // Sessions synced before but gone from GitHub were deleted on another device.
+        known.keys.filter { it.startsWith(SESSIONS_DIR) && it !in remote }
+            .forEach { sessions.delete(it.removePrefix(SESSIONS_DIR).removeSuffix(".json")) }
 
         val remoteSessions = changed.filterKeys { it.startsWith(SESSIONS_DIR) }.values.map { sha ->
             json.decodeFromString(Session.serializer(), github.blob(token, repo, sha))

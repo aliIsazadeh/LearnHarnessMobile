@@ -97,11 +97,12 @@ class SyncServiceTest {
                 request.method == HttpMethod.Post && path == "/repos/o/r/git/trees" -> {
                     val input = json.parseToJsonElement(body).jsonObject
                     val base = trees.getValue(input.getValue("base_tree").jsonPrimitive.content)
-                    val changes = input.getValue("tree").jsonArray.associate { entry ->
-                        val item = entry.jsonObject
+                    val entries = input.getValue("tree").jsonArray.map { it.jsonObject }
+                    val changes = entries.filter { "content" in it }.associate { item ->
                         item.getValue("path").jsonPrimitive.content to item.getValue("content").jsonPrimitive.content
                     }
-                    val merged = base + changes
+                    val deleted = entries.filter { "content" !in it }.map { it.getValue("path").jsonPrimitive.content }
+                    val merged = (base + changes).filterKeys { it !in deleted }
                     val sha = trees.entries.firstOrNull { it.value == merged }?.key
                         ?: "t${trees.size}".also { trees[it] = merged }
                     merged.values.forEach { blobs[blobSha(it)] = it }
@@ -154,5 +155,25 @@ class SyncServiceTest {
         val commitsAfterFirstSync = github.commitCount
         service.syncNow()
         assertEquals(commitsAfterFirstSync, github.commitCount, "an unchanged sync must not create a commit")
+    }
+
+    @Test
+    fun sessionDeletedLocallyIsRemovedFromGitHub() = runTest {
+        val github = FakeGitHub(emptyMap(), json)
+        val store = JsonFileStore(Path(SystemTemporaryDirectory, "lh-sync-${Uuid.random()}"), json)
+        val sessions = SessionRepository(store)
+        val graph = GraphRepository(store)
+        val syncSettings = SyncRepository(store, MemorySecrets())
+        syncSettings.saveToken("token")
+        syncSettings.save(SyncSettings(enabled = true, repo = "o/r", branch = "main"))
+        sessions.save(Session(id = "s1", goal = "Keep", createdAt = 1, updatedAt = 1))
+        sessions.save(Session(id = "s2", goal = "Delete", createdAt = 1, updatedAt = 1))
+        val service = SyncService(GitHubSync(HttpClient(github.engine), json), sessions, graph, syncSettings, json) { 42L }
+
+        service.syncNow()
+        sessions.delete("s2")
+        service.syncNow()
+
+        assertEquals(setOf("sessions/s1.json", "graph.json", "manifest.json"), github.filesAtHead().keys)
     }
 }
