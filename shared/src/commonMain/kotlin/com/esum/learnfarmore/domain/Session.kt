@@ -77,4 +77,6 @@ data class LearnerAnswer(
     val answer: String,
     val thinking: String = "",
     val confidence: Confidence,
+    /** Set by the app for graded multiple choice; the teacher reads it in the answer. Null when ungraded. */
+    val correct: Boolean? = null,
 )
