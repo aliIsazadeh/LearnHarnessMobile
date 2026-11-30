@@ -3,6 +3,8 @@ package com.esum.learnfarmore.agent
 import com.esum.learnfarmore.domain.KnowledgeGraph
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.PlanStep
+import com.esum.learnfarmore.domain.PracticeOutcome
+import com.esum.learnfarmore.domain.PracticeResult
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.SessionPhase
 import com.esum.learnfarmore.domain.StepStatus
@@ -29,7 +31,11 @@ class TeachingAgent(
             val reply = client.complete(
                 system = TeachingPrompt.system(state.session, state.graph),
                 messages = state.session.modelMessages(),
-                tools = if (state.session.isTeaching()) TeacherTools.specs else TeacherTools.proberSpecs,
+                tools = when {
+                    state.session.isPractice() -> TeacherTools.practiceSpecs
+                    state.session.isTeaching() -> TeacherTools.specs
+                    else -> TeacherTools.proberSpecs
+                },
             )
             if (reply.text.isBlank() && reply.toolCalls.isEmpty()) {
                 throw ModelException("The model returned an empty reply.")
@@ -44,19 +50,35 @@ class TeachingAgent(
         val reply = withUniqueCallIds(rawReply, state.session.messages)
         var plan = state.session.plan
         val teaching = state.session.isTeaching()
+        val practice = state.session.isPractice()
         var probeSummary: String? = null
+        var practiceResults = state.session.practiceResults
         var questionPending = false
         var probes = state.session.messages.filterIsInstance<LhMessage.Assistant>()
             .flatMap { it.toolCalls }.count { it.toQuestion()?.purpose == QuestionPurpose.PROBE }
         val results = mutableListOf<LhMessage.ToolResult>()
+        val answeredIds = state.session.messages.filterIsInstance<LhMessage.ToolResult>()
+            .mapTo(HashSet()) { it.callId }
+        val priorPracticeQuestions = state.session.messages.filterIsInstance<LhMessage.Assistant>()
+            .flatMap { it.toolCalls }
+            .mapNotNull { it.toQuestion() }
+            .count { it.purpose == QuestionPurpose.PRACTICE && it.callId in answeredIds }
 
         reply.toolCalls.forEach { call ->
             val question = call.toQuestion()
             if (question != null) {
                 when {
                     questionPending -> results += LhMessage.ToolResult(call.id, "Not shown. Ask one question at a time and wait for its answer.", isError = true)
+                    practice && question.purpose != QuestionPurpose.PRACTICE ->
+                        results += LhMessage.ToolResult(call.id, "In practice, ask_question must use purpose practice.", isError = true)
+                    !practice && question.purpose == QuestionPurpose.PRACTICE ->
+                        results += LhMessage.ToolResult(call.id, "purpose practice is only for practice sessions.", isError = true)
                     question.purpose == QuestionPurpose.PROBE && maxProbes != null && probes >= maxProbes ->
                         results += LhMessage.ToolResult(call.id, "Probing is finished. Call probe_done now with your summary.", isError = true)
+                    practice && state.session.practiceTargets.any { target ->
+                        val statement = state.graph.byId(target)?.statement.orEmpty()
+                        statement.isNotBlank() && question.prompt.contains(statement, ignoreCase = true)
+                    } -> results += LhMessage.ToolResult(call.id, "Do not name the target proposition in the problem.", isError = true)
                     else -> {
                         questionPending = true
                         if (question.purpose == QuestionPurpose.PROBE) probes++
@@ -66,18 +88,37 @@ class TeachingAgent(
             }
             val outcome = when (call.name) {
                 TeacherTools.PROBE_DONE -> when {
+                    practice -> Outcome.error("probe_done is not used in practice.")
                     teaching -> Outcome.error("Probing is already finished. Teach from the summary you were given.")
                     questionPending || probeSummary != null -> Outcome.error("Call probe_done alone, once, without a question.")
                     call.arguments.string("summary").isNullOrBlank() -> Outcome.error("probe_done needs a non-empty summary.")
                     else -> Outcome("Probing finished. A teacher takes over.").also { probeSummary = call.arguments.string("summary")?.trim() }
                 }
                 TeacherTools.SET_PLAN, TeacherTools.SET_STEP_STATUS -> when {
+                    practice -> Outcome.error("Practice sessions do not use a lesson plan.")
                     !teaching -> Outcome.error("Finish probing first: call probe_done with your summary.")
                     call.name == TeacherTools.SET_PLAN -> setPlan(call, plan).also { plan = it.plan ?: plan }
                     else -> setStepStatus(call, plan).also { plan = it.plan ?: plan }
                 }
                 TeacherTools.NOTE_LEARNER_MODEL ->
                     if (call.arguments.string("note").isNullOrBlank()) Outcome.error("A note needs text.") else Outcome("Noted.")
+                TeacherTools.GIVE_HINT -> when {
+                    !practice -> Outcome.error("give_hint is only for practice sessions.")
+                    priorPracticeQuestions == 0 -> Outcome.error("Give a hint only after the learner has answered a practice problem.")
+                    call.arguments.string("hint").isNullOrBlank() -> Outcome.error("A hint needs text.")
+                    else -> Outcome("Hint shown.")
+                }
+                TeacherTools.RECORD_PRACTICE_RESULT -> when {
+                    !practice -> Outcome.error("record_practice_result is only for practice sessions.")
+                    else -> recordPractice(call, state.session, state.graph).also { recorded ->
+                        if (!recorded.isError) {
+                            val id = call.arguments.string("proposition_id")!!.trim()
+                            val passed = call.arguments.string("outcome").equals("passed", ignoreCase = true)
+                            practiceResults = practiceResults.filterNot { it.propositionId == id } +
+                                PracticeResult(id, if (passed) PracticeOutcome.PASSED else PracticeOutcome.FAILED)
+                        }
+                    }
+                }
                 TeacherTools.ASK_QUESTION -> Outcome.error("A question needs a non-empty prompt.")
                 else -> Outcome.error("Unknown tool: ${call.name}")
             }
@@ -93,8 +134,22 @@ class TeachingAgent(
             phase = if (handoff != null) SessionPhase.TEACHING else state.session.phase,
             probeSummary = handoff ?: state.session.probeSummary,
             teachingFrom = if (handoff != null) messages.size else state.session.teachingFrom,
+            practiceResults = practiceResults,
         )
         return TeachingState(session, state.graph)
+    }
+
+    private fun recordPractice(call: ToolCall, session: Session, graph: KnowledgeGraph): Outcome {
+        val id = call.arguments.string("proposition_id")?.trim().orEmpty()
+        val outcome = call.arguments.string("outcome")?.lowercase()
+        return when {
+            id.isEmpty() -> Outcome.error("record_practice_result needs proposition_id.")
+            graph.byId(id) == null -> Outcome.error("Unknown proposition id $id.")
+            session.practiceTargets.isNotEmpty() && id !in session.practiceTargets ->
+                Outcome.error("proposition_id must be one of the practice targets.")
+            outcome != "passed" && outcome != "failed" -> Outcome.error("outcome must be passed or failed.")
+            else -> Outcome("Recorded $outcome for $id.")
+        }
     }
 
     /** Answers are matched to questions by call id, so ids must be unique across the whole session. */

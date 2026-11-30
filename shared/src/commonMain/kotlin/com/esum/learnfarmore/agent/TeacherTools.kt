@@ -20,6 +20,8 @@ object TeacherTools {
     const val SET_PLAN = "set_plan"
     const val SET_STEP_STATUS = "set_step_status"
     const val RECORD_PROPOSITION = "record_proposition"
+    const val GIVE_HINT = "give_hint"
+    const val RECORD_PRACTICE_RESULT = "record_practice_result"
 
     val specs: List<ToolSpec> = listOf(
         ToolSpec(
@@ -29,7 +31,7 @@ object TeacherTools {
                 required = listOf("prompt", "purpose"),
                 "prompt" to stringSchema("The question, written for the learner."),
                 "purpose" to stringSchema(
-                    "probe: find where understanding ends. predict: ask before explaining. check: verify a step landed.",
+                    "probe: find where understanding ends. predict: ask before explaining. check: verify a step landed. practice: exercise a held idea without naming it.",
                     enum = QuestionPurpose.entries.map { it.wireName },
                 ),
                 "options" to arraySchema(
@@ -91,6 +93,28 @@ object TeacherTools {
     /** Tools for the probing phase: questions only, no plan. */
     val proberSpecs: List<ToolSpec> = listOf(specs.first(), probeDoneSpec)
 
+    val giveHintSpec = ToolSpec(
+        name = GIVE_HINT,
+        description = "Give one adaptive hint after a wrong or low-confidence practice answer. Never before the first answer on a problem.",
+        parameters = objectSchema(
+            required = listOf("hint"),
+            "hint" to stringSchema("A short nudge toward the idea, without stating the target proposition."),
+        ),
+    )
+
+    val recordPracticeResultSpec = ToolSpec(
+        name = RECORD_PRACTICE_RESULT,
+        description = "Record whether the learner recalled a target proposition on this practice problem.",
+        parameters = objectSchema(
+            required = listOf("proposition_id", "outcome"),
+            "proposition_id" to stringSchema("Id of the graph proposition being practiced."),
+            "outcome" to stringSchema("passed if they showed they hold it; failed otherwise.", enum = listOf("passed", "failed")),
+        ),
+    )
+
+    /** Tools for practice sessions: problems, hints, and outcomes. */
+    val practiceSpecs: List<ToolSpec> = listOf(specs.first(), giveHintSpec, recordPracticeResultSpec)
+
     /** Used only by [GraphExtractor]; the teacher does not record propositions during a lesson. */
     val recordPropositionSpec = ToolSpec(
         name = RECORD_PROPOSITION,
@@ -133,6 +157,7 @@ enum class QuestionPurpose(val wireName: String) {
     PROBE("probe"),
     PREDICT("predict"),
     CHECK("check"),
+    PRACTICE("practice"),
 }
 
 data class Question(

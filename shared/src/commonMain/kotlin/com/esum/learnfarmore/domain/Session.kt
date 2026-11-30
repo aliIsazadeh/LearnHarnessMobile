@@ -19,10 +19,26 @@ data class Session(
     /** What the prober learned. The teacher starts from this and only sees messages from [teachingFrom] on. */
     val probeSummary: String = "",
     val teachingFrom: Int = 0,
+    val kind: SessionKind = SessionKind.TEACH,
+    /** Proposition ids this practice session should exercise. Empty for teach sessions. */
+    val practiceTargets: List<String> = emptyList(),
+    val practiceResults: List<PracticeResult> = emptyList(),
 )
 
 @Serializable
 enum class SessionPhase { PROBING, TEACHING }
+
+@Serializable
+enum class SessionKind { TEACH, PRACTICE }
+
+@Serializable
+enum class PracticeOutcome { PASSED, FAILED }
+
+@Serializable
+data class PracticeResult(
+    val propositionId: String,
+    val outcome: PracticeOutcome,
+)
 
 @Serializable
 sealed interface LhMessage {

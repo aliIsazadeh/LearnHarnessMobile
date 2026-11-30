@@ -16,35 +16,38 @@ internal object TeachingPrompt {
         append(STYLE.trim())
     }
 
-    fun system(session: Session, graph: KnowledgeGraph): String = buildString {
-        appendLine((if (session.isTeaching()) TEACHER else PROBER).trim())
-        appendLine()
-        appendLine(STYLE.trim())
-        appendLine()
-        appendLine("## Session goal")
-        appendLine(session.goal)
-        if (session.isTeaching()) {
+    fun system(session: Session, graph: KnowledgeGraph): String {
+        if (session.isPractice()) return PracticePrompt.system(session, graph)
+        return buildString {
+            appendLine((if (session.isTeaching()) TEACHER else PROBER).trim())
             appendLine()
-            appendLine("## Current plan")
-            if (session.plan.isEmpty()) {
-                appendLine("No plan yet.")
-            } else {
-                session.plan.forEach { step ->
-                    val after = if (step.dependsOn.isEmpty()) "" else " (after ${step.dependsOn.joinToString()})"
-                    appendLine("- ${step.id} [${step.status.name.lowercase()}] ${step.title}$after")
+            appendLine(STYLE.trim())
+            appendLine()
+            appendLine("## Session goal")
+            appendLine(session.goal)
+            if (session.isTeaching()) {
+                appendLine()
+                appendLine("## Current plan")
+                if (session.plan.isEmpty()) {
+                    appendLine("No plan yet.")
+                } else {
+                    session.plan.forEach { step ->
+                        val after = if (step.dependsOn.isEmpty()) "" else " (after ${step.dependsOn.joinToString()})"
+                        appendLine("- ${step.id} [${step.status.name.lowercase()}] ${step.title}$after")
+                    }
                 }
             }
-        }
-        appendLine()
-        appendLine("## Knowledge graph")
-        val propositions = graph.propositions.takeLast(MAX_GRAPH_PROPOSITIONS)
-        if (propositions.isEmpty()) {
-            appendLine("Empty. Nothing has been recorded for this learner yet.")
-        } else {
-            appendLine("Propositions this learner already holds, from earlier sessions and this one. Build on them; re-teach one only if probing shows it has faded.")
-            propositions.forEach { proposition ->
-                val premises = if (proposition.premiseIds.isEmpty()) "" else " (from ${proposition.premiseIds.joinToString()})"
-                appendLine("- ${proposition.id}: ${proposition.statement}$premises")
+            appendLine()
+            appendLine("## Knowledge graph")
+            val propositions = graph.propositions.takeLast(MAX_GRAPH_PROPOSITIONS)
+            if (propositions.isEmpty()) {
+                appendLine("Empty. Nothing has been recorded for this learner yet.")
+            } else {
+                appendLine("Propositions this learner already holds, from earlier sessions and this one. Build on them; re-teach one only if probing shows it has faded.")
+                propositions.forEach { proposition ->
+                    val premises = if (proposition.premiseIds.isEmpty()) "" else " (from ${proposition.premiseIds.joinToString()})"
+                    appendLine("- ${proposition.id}: ${proposition.statement}$premises")
+                }
             }
         }
     }
