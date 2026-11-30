@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.esum.learnfarmore.AppContainer
+import com.esum.learnfarmore.agent.shakyPropositionIds
 import com.esum.learnfarmore.domain.KnowledgeGraph
 import com.esum.learnfarmore.domain.Proposition
 import com.esum.learnfarmore.domain.Session
@@ -104,6 +105,7 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
     val planNodes = remember(sessions, sessionFilter) {
         planNodesOf(if (sessionFilter == null) sessions else sessions.filter { it.id == sessionFilter })
     }
+    val shakyIds = remember(sessions) { shakyPropositionIds(sessions) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
 
@@ -152,6 +154,7 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
                         graph = graph,
                         plan = planNodes,
                         selectedId = selectedId,
+                        shakyIds = shakyIds,
                         zoom = zoom,
                         pan = pan,
                         onTransform = { zoomChange, panChange ->
@@ -266,6 +269,7 @@ private fun NodeLegendBar(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             LegendItem(label = "Held idea", color = MaterialTheme.colorScheme.secondary, isCircle = true)
+            LegendItem(label = "Shaky", color = MaterialTheme.colorScheme.error, isCircle = true)
             LegendItem(label = "Done step", color = MaterialTheme.colorScheme.tertiary, isCircle = false)
             LegendItem(label = "Active step", color = MaterialTheme.colorScheme.primary, isCircle = false)
             LegendItem(label = "Pending step", color = MaterialTheme.colorScheme.outline, isCircle = false)
@@ -317,6 +321,7 @@ private fun GraphCanvas(
     graph: KnowledgeGraph,
     plan: List<PlanNode>,
     selectedId: String?,
+    shakyIds: Set<String>,
     zoom: Float,
     pan: Offset,
     onTransform: (zoomChange: Float, panChange: Offset) -> Unit,
@@ -392,8 +397,13 @@ private fun GraphCanvas(
                     center = center,
                 )
             }
+            val fill = when {
+                selected -> colors.primary
+                node.id in shakyIds -> colors.error
+                else -> colors.secondary
+            }
             drawCircle(
-                color = if (selected) colors.primary else colors.secondary,
+                color = fill,
                 radius = radius,
                 center = center,
             )

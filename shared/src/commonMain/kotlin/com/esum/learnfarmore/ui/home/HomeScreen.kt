@@ -59,7 +59,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.esum.learnfarmore.AppContainer
+import com.esum.learnfarmore.agent.newPracticeSession
 import com.esum.learnfarmore.agent.newSession
+import com.esum.learnfarmore.agent.practiceTargets
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.StepStatus
 import kotlinx.coroutines.launch
@@ -80,11 +82,13 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
 ) {
     val sessions by container.sessions.sessions.collectAsState()
+    val graph by container.graph.graph.collectAsState()
     val settings by container.settings.settings.collectAsState()
     val hasKey by produceState<Boolean?>(null, settings) {
         value = !container.settings.apiKey(settings.provider).isNullOrBlank()
     }
     val needsSetup = hasKey == false && settings.requiresApiKey()
+    val canPractice = graph.propositions.isNotEmpty()
     val scope = rememberCoroutineScope()
     var showNewSession by rememberSaveable { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Session?>(null) }
@@ -100,6 +104,24 @@ fun HomeScreen(
                 ),
                 title = { Text("LearnHarness") },
                 actions = {
+                    if (canPractice) {
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    val targets = graph.practiceTargets()
+                                    if (targets.isEmpty()) return@launch
+                                    val session = newPracticeSession(
+                                        id = Uuid.random().toString(),
+                                        targetIds = targets,
+                                        graph = graph,
+                                        now = container.clock(),
+                                    )
+                                    container.sessions.save(session)
+                                    onOpenSession(session.id)
+                                }
+                            },
+                        ) { Text("Practice") }
+                    }
                     TextButton(onClick = onOpenGraph) { Text("Graph") }
                     IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
