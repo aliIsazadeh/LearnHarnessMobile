@@ -115,4 +115,5 @@ private fun purposeLabel(purpose: QuestionPurpose) = when (purpose) {
     QuestionPurpose.PROBE -> "Starting point"
     QuestionPurpose.PREDICT -> "Prediction"
     QuestionPurpose.CHECK -> "Check"
+    QuestionPurpose.PRACTICE -> "Practice"
 }
