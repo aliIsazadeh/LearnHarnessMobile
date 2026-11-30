@@ -41,17 +41,18 @@ class GraphExtractorTest {
 
     @Test
     fun recordsValidPropositionsAndSkipsUnknownPremises() = runTest {
+        val (seeded, seed) = KnowledgeGraph().add("Seed", emptyList(), "s0", 0)
         val reply = ModelReply("", listOf(
             record("r1", "Ice is less dense than water."),
-            record("r2", "Ice floats.", premises = listOf("p9")),
-            record("r3", "Ice floats because it is less dense.", premises = listOf("p1")),
+            record("r2", "Ice floats.", premises = listOf("unknown")),
+            record("r3", "Ice floats because it is less dense.", premises = listOf(seed.id)),
         ))
 
-        val graph = GraphExtractor(FixedClient(reply), { 7L }).extract(session(check("1")), KnowledgeGraph())
+        val graph = GraphExtractor(FixedClient(reply), { 7L }).extract(session(check("1")), seeded)
 
-        assertEquals(listOf("Ice is less dense than water.", "Ice floats because it is less dense."), graph.propositions.map { it.statement })
-        assertEquals(listOf("p1"), graph.propositions.last().premiseIds)
-        assertEquals("s1", graph.propositions.first().sessionId)
+        assertEquals(listOf("Seed", "Ice is less dense than water.", "Ice floats because it is less dense."), graph.propositions.map { it.statement })
+        assertEquals(listOf(seed.id), graph.propositions.last().premiseIds)
+        assertEquals("s1", graph.propositions[1].sessionId)
     }
 
     @Test

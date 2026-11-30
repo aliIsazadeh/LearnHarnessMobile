@@ -12,6 +12,8 @@ This is an independent reimplementation of the teaching ideas behind [learnharne
 
 Your chats and graph are stored on the device and excluded from cloud backups. API keys are encrypted with the Android Keystore or iOS Keychain. Requests go only to the model provider you configure.
 
+Optional GitHub sync is off by default. When you turn it on in **Settings**, your chats and knowledge graph are uploaded to a GitHub repository you choose, so another device can pull them. Use a private repository. API keys are never uploaded.
+
 ## Setup
 
 ### Android
@@ -25,6 +27,10 @@ Install the APK under `androidApp/build/outputs/apk/debug/`. Open **Settings**, 
 ### iOS
 
 Open `iosApp/iosApp.xcodeproj` in Xcode on a Mac, set your Team ID in `iosApp/Configuration/Config.xcconfig`, then run the `iosApp` scheme. The shared framework is built by the Xcode Gradle phase.
+
+### GitHub sync
+
+Sync uses a GitHub OAuth App with Device Flow enabled. Create one, then set its client ID in `shared/src/commonMain/kotlin/com/esum/learnfarmore/sync/GitHubSync.kt` (`CLIENT_ID`). The client ID is public.
 
 ### Tests
 

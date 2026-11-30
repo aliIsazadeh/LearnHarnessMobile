@@ -1,6 +1,7 @@
 package com.esum.learnfarmore.domain
 
 import kotlinx.serialization.Serializable
+import kotlin.uuid.Uuid
 
 @Serializable
 data class Proposition(
@@ -63,10 +64,6 @@ data class KnowledgeGraph(val propositions: List<Proposition> = emptyList()) {
         return copy(propositions = propositions + proposition) to proposition
     }
 
-    private fun nextId(): String {
-        val max = propositions.maxOfOrNull { it.id.removePrefix(ID_PREFIX).toIntOrNull() ?: 0 } ?: 0
-        return "$ID_PREFIX${max + 1}"
-    }
+    /** Random ids keep propositions from different devices from colliding when graphs are synced. */
+    private fun nextId(): String = Uuid.random().toString()
 }
-
-private const val ID_PREFIX = "p"

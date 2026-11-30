@@ -11,6 +11,9 @@ import com.esum.learnfarmore.data.ProviderSettings
 import com.esum.learnfarmore.data.SecretStore
 import com.esum.learnfarmore.data.SessionRepository
 import com.esum.learnfarmore.data.SettingsRepository
+import com.esum.learnfarmore.sync.GitHubSync
+import com.esum.learnfarmore.sync.SyncRepository
+import com.esum.learnfarmore.sync.SyncService
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.sync.Mutex
@@ -41,6 +44,10 @@ class AppContainer(dataDirectory: String, secretStore: SecretStore) {
         }
     }
 
+    val github = GitHubSync(http, json)
+    val sync = SyncRepository(store, secretStore)
+    val syncService = SyncService(github, sessions, graph, sync, json, clock)
+
     private val loadMutex = Mutex()
     private var loaded = false
 
@@ -49,6 +56,7 @@ class AppContainer(dataDirectory: String, secretStore: SecretStore) {
         settings.load()
         sessions.load()
         graph.load()
+        sync.load()
         loaded = true
     }
 
