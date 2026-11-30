@@ -19,6 +19,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.esum.learnfarmore.ui.graph.GraphScreen
 import com.esum.learnfarmore.ui.home.HomeScreen
+import com.esum.learnfarmore.ui.onboarding.OnboardingScreen
+import com.esum.learnfarmore.ui.onboarding.shouldShowOnboarding
 import com.esum.learnfarmore.ui.session.SessionScreen
 import com.esum.learnfarmore.ui.settings.SettingsScreen
 import com.esum.learnfarmore.ui.theme.LearnHarnessTheme
@@ -48,12 +50,25 @@ fun App(container: AppContainer) {
             color = MaterialTheme.colorScheme.background,
         ) {
             var ready by remember { mutableStateOf(false) }
+            var onboarding by remember { mutableStateOf(false) }
+            var openSettings by remember { mutableStateOf(false) }
             LaunchedEffect(container) {
                 container.load()
+                val settings = container.settings.settings.value
+                onboarding = shouldShowOnboarding(
+                    requiresApiKey = settings.requiresApiKey(),
+                    hasStoredKey = !container.settings.apiKey(settings.provider).isNullOrBlank(),
+                    sessionCount = container.sessions.sessions.value.size,
+                )
                 ready = true
             }
-            if (ready) {
-                AppNavigation(container)
+            if (ready && onboarding) {
+                OnboardingScreen { toSettings ->
+                    openSettings = toSettings
+                    onboarding = false
+                }
+            } else if (ready) {
+                AppNavigation(container, openSettings)
             } else {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
@@ -64,9 +79,12 @@ fun App(container: AppContainer) {
 }
 
 @Composable
-private fun AppNavigation(container: AppContainer) {
+private fun AppNavigation(container: AppContainer, startInSettings: Boolean) {
     val navController = rememberNavController()
     val back: () -> Unit = { navController.popBackStack() }
+    LaunchedEffect(startInSettings) {
+        if (startInSettings) navController.navigate(SettingsRoute)
+    }
     NavHost(navController = navController, startDestination = HomeRoute) {
         composable<HomeRoute> {
             HomeScreen(

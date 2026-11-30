@@ -50,7 +50,8 @@ class TeacherRunner(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                result = RunState(error = e.message ?: "Something went wrong (${e::class.simpleName}).")
+                val friendly = friendlyError(e)
+                result = RunState(error = friendly.message, missingKey = friendly.missingKey)
             } finally {
                 _states.update { it + (sessionId to result) }
             }
