@@ -41,6 +41,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -75,6 +76,7 @@ fun SessionScreen(
     container: AppContainer,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenTrail: (String) -> Unit,
 ) {
     val viewModel = viewModel(key = sessionId) { SessionViewModel(sessionId, container) }
     val state by viewModel.state.collectAsState()
@@ -88,6 +90,9 @@ fun SessionScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
+                },
+                actions = {
+                    if (session != null) TextButton(onClick = { onOpenTrail(sessionId) }) { Text("Trail") }
                 },
             )
         },

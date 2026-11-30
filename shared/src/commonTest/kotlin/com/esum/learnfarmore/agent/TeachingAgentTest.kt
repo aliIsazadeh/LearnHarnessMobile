@@ -155,6 +155,20 @@ class TeachingAgentTest {
     }
 
     @Test
+    fun learnerModelNoteIsAcceptedAndBlankOneRejected() = runTest {
+        val note = call("n1", TeacherTools.NOTE_LEARNER_MODEL) { put("note", "Thinks light is a wave only.") }
+        val blank = call("n2", TeacherTools.NOTE_LEARNER_MODEL) { put("note", " ") }
+        val client = ScriptedClient(ModelReply("", listOf(note, blank)), ModelReply("Go on.", emptyList()))
+
+        val result = agent(client).run(teachingStart) {}
+
+        val results = result.session.messages.filterIsInstance<LhMessage.ToolResult>().associateBy { it.callId }
+        assertTrue(results.getValue("n1").isError.not())
+        assertTrue(results.getValue("n2").isError)
+        assertEquals(SessionStatus.AwaitingLearner, result.session.status())
+    }
+
+    @Test
     fun emptyReplyFailsWithoutSaving() = runTest {
         val client = ScriptedClient(ModelReply("  ", emptyList()))
         val updates = mutableListOf<TeachingState>()

@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -28,13 +29,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.esum.learnfarmore.AppContainer
+import com.esum.learnfarmore.agent.TeachingPrompt
 import com.esum.learnfarmore.data.ProviderKind
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -114,6 +118,22 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                 TextButton(onClick = viewModel::removeKey) { Text("Remove saved key") }
             }
             Button(onClick = viewModel::save, modifier = Modifier.fillMaxWidth()) { Text("Save") }
+            var showPrompt by remember { mutableStateOf(false) }
+            TextButton(onClick = { showPrompt = true }) { Text("View the teacher's instructions") }
+            if (showPrompt) {
+                AlertDialog(
+                    onDismissRequest = { showPrompt = false },
+                    confirmButton = { TextButton(onClick = { showPrompt = false }) { Text("Close") } },
+                    title = { Text("Teacher instructions") },
+                    text = {
+                        Text(
+                            TeachingPrompt.method(),
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    },
+                )
+            }
         }
     }
 }
