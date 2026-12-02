@@ -61,7 +61,7 @@ class TeacherRunner(
     private suspend fun teach(sessionId: String): RunState {
         val session = sessions.get(sessionId) ?: return RunState()
         val provider = settings.settings.value
-        val apiKey = settings.apiKey(provider.provider).orEmpty()
+        val apiKey = settings.activeApiKey().orEmpty()
         if (apiKey.isBlank() && provider.requiresApiKey()) {
             return RunState(error = "Add your API key in Settings to start teaching.", missingKey = true)
         }

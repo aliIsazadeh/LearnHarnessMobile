@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.esum.learnfarmore.AppContainer
 import com.esum.learnfarmore.data.ProviderKind
 import com.esum.learnfarmore.data.ProviderSettings
+import com.esum.learnfarmore.data.SavedToken
 import com.esum.learnfarmore.data.SessionDisplayMode
 import com.esum.learnfarmore.sync.SyncException
 import kotlinx.coroutines.CancellationException
@@ -21,8 +22,12 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val model: String,
         val baseUrl: String,
         val apiKey: String = "",
+        val tokenLabel: String = "",
+        val savedTokens: List<SavedToken> = emptyList(),
+        val activeTokenId: String? = null,
         val hasStoredKey: Boolean = false,
         val savedCount: Int = 0,
+        val statusMessage: String = "",
         val probeLimit: String = "",
         val defaultSessionMode: SessionDisplayMode = SessionDisplayMode.CARDS,
     )
@@ -33,6 +38,9 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                 provider = it.provider,
                 model = it.model,
                 baseUrl = it.baseUrl,
+                savedTokens = it.savedTokens,
+                activeTokenId = it.activeTokenId,
+                hasStoredKey = it.activeToken() != null,
                 probeLimit = it.probeLimit?.toString().orEmpty(),
                 defaultSessionMode = it.defaultSessionMode,
             )
@@ -62,9 +70,12 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setProvider(provider: ProviderKind) {
         _state.update { current ->
             val keepModel = current.model.isNotBlank() && current.model != current.provider.defaultModel
+            val changed = provider != current.provider
             current.copy(
                 provider = provider,
                 model = if (keepModel) current.model else provider.defaultModel,
+                baseUrl = if (changed) "" else current.baseUrl,
+                tokenLabel = if (changed) "" else current.tokenLabel,
                 apiKey = "",
             )
         }
@@ -79,7 +90,44 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setApiKey(value: String) = _state.update { it.copy(apiKey = value) }
 
+    fun setTokenLabel(value: String) = _state.update { it.copy(tokenLabel = value) }
+
     fun setDefaultSessionMode(mode: SessionDisplayMode) = _state.update { it.copy(defaultSessionMode = mode) }
+
+    fun addToken() {
+        val current = _state.value
+        if (current.apiKey.isBlank()) return
+        viewModelScope.launch {
+            container.settings.addToken(
+                provider = current.provider,
+                apiKey = current.apiKey,
+                label = current.tokenLabel,
+                model = current.model,
+                baseUrl = current.baseUrl,
+                probeLimit = current.probeLimit.toIntOrNull()?.takeIf { it > 0 },
+                defaultSessionMode = current.defaultSessionMode,
+                activate = true,
+            )
+            syncPersisted(clearDraft = true, statusMessage = "Token added")
+            refreshStoredKey()
+        }
+    }
+
+    fun selectToken(tokenId: String) {
+        viewModelScope.launch {
+            container.settings.selectToken(tokenId)
+            syncPersisted(clearDraft = true, statusMessage = null)
+            refreshStoredKey()
+        }
+    }
+
+    fun removeToken(tokenId: String) {
+        viewModelScope.launch {
+            container.settings.removeToken(tokenId)
+            syncPersisted(clearDraft = false, statusMessage = null)
+            refreshStoredKey()
+        }
+    }
 
     fun save() {
         val current = _state.value
@@ -93,13 +141,19 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                     defaultSessionMode = current.defaultSessionMode,
                 ),
                 apiKey = current.apiKey.ifBlank { null },
+                tokenLabel = current.tokenLabel,
             )
-            _state.update { it.copy(apiKey = "", savedCount = it.savedCount + 1) }
+            syncPersisted(clearDraft = true, statusMessage = "Settings saved")
             refreshStoredKey()
         }
     }
 
     fun removeKey() {
+        val activeId = _state.value.activeTokenId
+        if (activeId != null) {
+            removeToken(activeId)
+            return
+        }
         val provider = _state.value.provider
         viewModelScope.launch {
             container.settings.removeApiKey(provider)
@@ -107,11 +161,39 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    private fun syncPersisted(clearDraft: Boolean, statusMessage: String?) {
+        val persisted = container.settings.settings.value
+        _state.update { current ->
+            current.copy(
+                provider = persisted.provider,
+                model = persisted.model,
+                baseUrl = persisted.baseUrl,
+                apiKey = if (clearDraft) "" else current.apiKey,
+                tokenLabel = if (clearDraft) "" else current.tokenLabel,
+                savedTokens = persisted.savedTokens,
+                activeTokenId = persisted.activeTokenId,
+                hasStoredKey = persisted.activeToken() != null,
+                savedCount = if (statusMessage != null) current.savedCount + 1 else current.savedCount,
+                statusMessage = statusMessage ?: current.statusMessage,
+            )
+        }
+    }
+
     private fun refreshStoredKey() {
-        val provider = _state.value.provider
+        val snapshot = _state.value
+        val provider = snapshot.provider
+        val activeId = snapshot.activeTokenId
+        val activeMatchesProvider = snapshot.savedTokens.firstOrNull { it.id == activeId }?.provider == provider
         viewModelScope.launch {
-            val hasKey = !container.settings.apiKey(provider).isNullOrBlank()
-            _state.update { if (it.provider == provider) it.copy(hasStoredKey = hasKey) else it }
+            val rawKey = if (activeId != null && activeMatchesProvider) {
+                container.settings.apiKeyForToken(activeId)
+            } else {
+                container.settings.apiKey(provider)
+            }
+            val hasKey = !rawKey.isNullOrBlank()
+            _state.update {
+                if (it.provider == provider && it.activeTokenId == activeId) it.copy(hasStoredKey = hasKey) else it
+            }
         }
     }
 

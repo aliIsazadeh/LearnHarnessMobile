@@ -2,6 +2,7 @@ package com.esum.learnfarmore.agent
 
 import com.esum.learnfarmore.data.GraphRepository
 import com.esum.learnfarmore.data.JsonFileStore
+import com.esum.learnfarmore.data.ProviderKind
 import com.esum.learnfarmore.data.SecretStore
 import com.esum.learnfarmore.data.SessionRepository
 import com.esum.learnfarmore.data.SettingsRepository
@@ -106,5 +107,37 @@ class TeacherRunnerTest {
 
         assertTrue(state.missingKey)
         assertEquals(0, client.calls)
+    }
+
+    @Test
+    fun switchesApiKeyWhenSelectingStackedToken() = runTest {
+        val usedKeys = mutableListOf<String>()
+        val settingsRepo = SettingsRepository(store, MemorySecrets())
+        val first = settingsRepo.addToken(ProviderKind.ANTHROPIC, "sk-first-1111", label = "First")
+        val second = settingsRepo.addToken(ProviderKind.GROK, "xai-second-2222", label = "Second")
+
+        val runner = TeacherRunner(
+            sessions = sessions,
+            graph = graph,
+            settings = settingsRepo,
+            clientFor = { _, apiKey ->
+                usedKeys += apiKey
+                client
+            },
+            clock = { 1L },
+        )
+
+        sessions.save(newSession("s1", "Topic 1", 0))
+        runner.start("s1")
+        runner.awaitIdle("s1")
+
+        settingsRepo.selectToken(first.id)
+        sessions.save(newSession("s2", "Topic 2", 0))
+        runner.start("s2")
+        runner.awaitIdle("s2")
+
+        assertEquals(listOf("xai-second-2222", "sk-first-1111"), usedKeys)
+        assertEquals(2, settingsRepo.settings.value.savedTokens.size)
+        assertEquals("xai-second-2222", settingsRepo.apiKeyForToken(second.id))
     }
 }
