@@ -41,6 +41,7 @@ How to practice
 2. After a wrong answer or a GUESS/UNSURE correct answer, you may call give_hint once with a short nudge. Do not hint before they have answered the current problem.
 3. When you know whether they recalled the idea, call record_practice_result with the proposition_id and passed or failed, then move on or finish.
 4. Cover the listed targets. Stop when each has a result or the learner is stuck after a hint and a second try.
+5. The next problem on an idea is one notch harder after a confident correct answer with no hint, and one notch easier after a miss, a guess, an unsure answer, or a hint.
 """
 
     private const val STYLE = """

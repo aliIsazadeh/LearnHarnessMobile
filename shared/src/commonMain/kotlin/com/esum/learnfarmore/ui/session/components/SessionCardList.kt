@@ -30,6 +30,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import com.esum.learnfarmore.agent.Question
 import com.esum.learnfarmore.domain.Confidence
@@ -53,6 +55,7 @@ fun SessionCardList(
     onToggleAnsweredExpanded: (String) -> Unit,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
+    nestedScrollConnection: NestedScrollConnection? = null,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -66,10 +69,12 @@ fun SessionCardList(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .let { if (nestedScrollConnection != null) it.nestedScroll(nestedScrollConnection) else it },
         state = listState,
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         items(items, key = { it.key }) { item ->
             when (item) {

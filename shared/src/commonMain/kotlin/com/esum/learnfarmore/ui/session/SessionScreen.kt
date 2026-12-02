@@ -1,8 +1,14 @@
 package com.esum.learnfarmore.ui.session
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,18 +23,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -41,18 +47,22 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -65,9 +75,9 @@ import com.esum.learnfarmore.agent.displayOptions
 import com.esum.learnfarmore.agent.status
 import com.esum.learnfarmore.data.SessionDisplayMode
 import com.esum.learnfarmore.domain.Confidence
-import com.esum.learnfarmore.domain.LearnerAnswer
 import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.StepStatus
+import com.esum.learnfarmore.ui.session.components.AnsweredQuestionCard
 import com.esum.learnfarmore.ui.session.components.ErrorPanel
 import com.esum.learnfarmore.ui.session.components.GraphAddedBanner
 import com.esum.learnfarmore.ui.session.components.SessionCardList
@@ -88,54 +98,34 @@ fun SessionScreen(
     val state by viewModel.state.collectAsState()
     val session = state.session
 
+    var headerCollapsed by remember(sessionId) { mutableStateOf(false) }
+    val headerScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < -8f && !headerCollapsed) {
+                    headerCollapsed = true
+                } else if (available.y > 8f && headerCollapsed) {
+                    headerCollapsed = false
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    TopAppBar(
-                        title = {
-                            Text(
-                                text = session?.goal.orEmpty(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = onBack) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            titleContentColor = MaterialTheme.colorScheme.onSurface,
-                            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                        actions = {
-                            if (session != null) {
-                                TextButton(onClick = { onOpenTrail(sessionId) }) { Text("Trail") }
-                            }
-                        },
-                    )
-                    if (session != null) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            SessionModeSwitch(
-                                currentMode = state.displayMode,
-                                onModeSelected = viewModel::setDisplayMode,
-                            )
-                        }
-                        if (session.plan.isNotEmpty()) {
-                            PlanStrip(session.plan)
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
-            }
+            SessionCollapsibleHeader(
+                goal = session?.goal.orEmpty(),
+                hasSession = session != null,
+                plan = session?.plan.orEmpty(),
+                displayMode = state.displayMode,
+                collapsed = headerCollapsed,
+                onBack = onBack,
+                onOpenTrail = { onOpenTrail(sessionId) },
+                onModeSelected = viewModel::setDisplayMode,
+                onExpandHeader = { headerCollapsed = false },
+            )
         },
     ) { padding ->
         if (session == null) {
@@ -170,7 +160,13 @@ fun SessionScreen(
                     when (mode) {
                         SessionDisplayMode.CHAT -> {
                             Column(modifier = Modifier.fillMaxSize()) {
-                                TranscriptList(items, Modifier.weight(1f))
+                                TranscriptList(
+                                    items = items,
+                                    expandedAnsweredIds = state.expandedAnsweredIds,
+                                    onToggleAnsweredExpanded = viewModel::toggleAnsweredExpanded,
+                                    nestedScrollConnection = headerScrollConnection,
+                                    modifier = Modifier.weight(1f),
+                                )
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                                     when {
@@ -228,6 +224,7 @@ fun SessionScreen(
                                     onToggleAnsweredExpanded = viewModel::toggleAnsweredExpanded,
                                     onRetry = viewModel::retry,
                                     onOpenSettings = onOpenSettings,
+                                    nestedScrollConnection = headerScrollConnection,
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (!state.running && error == null) {
@@ -261,6 +258,196 @@ fun SessionScreen(
 }
 
 @Composable
+private fun SessionCollapsibleHeader(
+    goal: String,
+    hasSession: Boolean,
+    plan: List<PlanStep>,
+    displayMode: SessionDisplayMode,
+    collapsed: Boolean,
+    onBack: () -> Unit,
+    onOpenTrail: () -> Unit,
+    onModeSelected: (SessionDisplayMode) -> Unit,
+    onExpandHeader: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val fraction = planProgressFraction(plan)
+    val percentage = (fraction * 100f).roundToInt()
+
+    Surface(
+        color = colors.surface.copy(alpha = 0.96f),
+        shadowElevation = if (collapsed) 2.dp else 1.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding(),
+        ) {
+            AnimatedVisibility(
+                visible = !collapsed || !hasSession,
+                enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Row 1: Back | Centered Goal | Trail
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = colors.onSurface,
+                            )
+                        }
+                        Text(
+                            text = goal,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp),
+                        )
+                        if (hasSession) {
+                            TextButton(onClick = onOpenTrail) {
+                                Text("Trail", style = MaterialTheme.typography.labelMedium)
+                            }
+                        } else {
+                            Box(modifier = Modifier.size(48.dp))
+                        }
+                    }
+                    // Row 2: Pill Chat | Cards Switcher
+                    if (hasSession) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            SessionModeSwitch(
+                                currentMode = displayMode,
+                                onModeSelected = onModeSelected,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Progress Bar Section: full step label + % when expanded; ONLY progress bar + % when collapsed
+            if (hasSession && plan.isNotEmpty()) {
+                if (collapsed) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onExpandHeader)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(50)),
+                            color = colors.primary,
+                            trackColor = colors.secondaryContainer,
+                        )
+                        Text(
+                            text = "$percentage%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.primary,
+                        )
+                    }
+                } else {
+                    PlanProgressHeader(plan = plan, fraction = fraction, percentage = percentage)
+                }
+            } else if (hasSession && collapsed) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onExpandHeader)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "$percentage%",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.primary,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = colors.outlineVariant)
+        }
+    }
+}
+
+@Composable
+private fun PlanProgressHeader(
+    plan: List<PlanStep>,
+    fraction: Float,
+    percentage: Int,
+) {
+    val colors = MaterialTheme.colorScheme
+    val activeIndex = plan.indexOfFirst { it.status == StepStatus.ACTIVE }
+    val doneCount = plan.count { it.status == StepStatus.DONE }
+    val stepLabel = when {
+        activeIndex >= 0 -> "Step ${activeIndex + 1} of ${plan.size}: ${plan[activeIndex].title}"
+        doneCount == plan.size -> "Completed ${plan.size} of ${plan.size} steps"
+        else -> "Step ${doneCount.coerceAtLeast(1)} of ${plan.size}"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stepLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+            )
+            Text(
+                text = "$percentage%",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.primary,
+            )
+        }
+        LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(50)),
+            color = colors.primary,
+            trackColor = colors.secondaryContainer,
+        )
+    }
+}
+
+@Composable
 private fun ContinueButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -270,101 +457,28 @@ private fun ContinueButton(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp),
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(12.dp),
     ) {
         Text("Continue")
     }
 }
 
 @Composable
-private fun PlanStrip(plan: List<PlanStep>) {
-    val colors = MaterialTheme.colorScheme
-    val done = plan.count { it.status == StepStatus.DONE }
-    val fraction = planProgressFraction(plan)
-    val percentage = (fraction * 100f).roundToInt()
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Plan: $done of ${plan.size} done",
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.onSurfaceVariant,
-            )
-            Text(
-                text = "$percentage%",
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.primary,
-            )
-        }
-        LinearProgressIndicator(
-            progress = { fraction },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 6.dp)
-                .height(4.dp)
-                .clip(RoundedCornerShape(50)),
-            color = colors.primary,
-            trackColor = colors.surfaceVariant,
-        )
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(plan, key = { it.id }) { step -> StepChip(step) }
-        }
-    }
-}
-
-@Composable
-private fun StepChip(step: PlanStep) {
-    val colors = MaterialTheme.colorScheme
-    val containerColor = when (step.status) {
-        StepStatus.DONE -> colors.tertiaryContainer
-        StepStatus.ACTIVE -> colors.primaryContainer
-        StepStatus.PENDING -> colors.surface
-    }
-    val contentColor = when (step.status) {
-        StepStatus.DONE -> colors.tertiary
-        StepStatus.ACTIVE -> colors.onPrimaryContainer
-        StepStatus.PENDING -> colors.onSurfaceVariant
-    }
-    val border = when (step.status) {
-        StepStatus.DONE -> BorderStroke(1.dp, colors.tertiary.copy(alpha = 0.45f))
-        StepStatus.ACTIVE -> BorderStroke(1.5.dp, colors.primary)
-        StepStatus.PENDING -> BorderStroke(1.dp, colors.outline)
-    }
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = containerColor,
-        border = border,
-    ) {
-        Text(
-            text = if (step.status == StepStatus.DONE) "✓ ${step.title}" else step.title,
-            modifier = Modifier
-                .widthIn(max = 220.dp)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (step.status == StepStatus.ACTIVE) FontWeight.SemiBold else FontWeight.Normal,
-            color = contentColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun TranscriptList(items: List<TranscriptItem>, modifier: Modifier) {
+private fun TranscriptList(
+    items: List<TranscriptItem>,
+    expandedAnsweredIds: Set<String>,
+    onToggleAnsweredExpanded: (String) -> Unit,
+    nestedScrollConnection: NestedScrollConnection,
+    modifier: Modifier,
+) {
     val listState = rememberLazyListState()
     LaunchedEffect(items.size) {
         if (items.isNotEmpty()) listState.animateScrollToItem(items.lastIndex)
     }
     LazyColumn(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .nestedScroll(nestedScrollConnection),
         state = listState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -377,7 +491,19 @@ private fun TranscriptList(items: List<TranscriptItem>, modifier: Modifier) {
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
-                is TranscriptItem.Asked -> QuestionCard(item.question, item.answer)
+                is TranscriptItem.Asked -> {
+                    val answer = item.answer
+                    if (answer != null) {
+                        AnsweredQuestionCard(
+                            question = item.question,
+                            answer = answer,
+                            expanded = item.key in expandedAnsweredIds,
+                            onToggleExpand = { onToggleAnsweredExpanded(item.key) },
+                        )
+                    } else {
+                        PendingChatQuestionCard(item.question)
+                    }
+                }
                 is TranscriptItem.Recorded -> GraphAddedBanner(item.statement)
             }
         }
@@ -391,11 +517,11 @@ private fun LearnerBubble(text: String) {
             color = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.widthIn(max = 320.dp),
+            modifier = Modifier.widthIn(max = 310.dp),
         ) {
             Text(
                 text = text,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 style = MaterialTheme.typography.bodyLarge,
             )
         }
@@ -403,49 +529,29 @@ private fun LearnerBubble(text: String) {
 }
 
 @Composable
-private fun QuestionCard(question: Question, answer: LearnerAnswer?) {
+private fun PendingChatQuestionCard(question: Question) {
     val colors = MaterialTheme.colorScheme
-    Card(
-        colors = CardDefaults.cardColors(containerColor = colors.secondaryContainer),
+    Surface(
         shape = RoundedCornerShape(16.dp),
+        color = colors.surfaceContainerLowest,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        shadowElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                text = purposeLabel(question.purpose),
-                style = MaterialTheme.typography.labelMedium,
+                text = purposeLabel(question.purpose).uppercase(),
+                style = MaterialTheme.typography.labelSmall,
                 color = colors.primary,
             )
             Text(
                 text = question.prompt,
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.onSecondaryContainer,
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.onSurface,
             )
-            if (answer != null) {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = colors.outlineVariant)
-                Text(
-                    text = answer.answer,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.onSecondaryContainer,
-                )
-                Text(
-                    text = confidenceLabel(answer.confidence),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                )
-                answerFeedback(question, answer)?.let { AnswerFeedbackBanner(it) }
-                if (answer.thinking.isNotBlank()) {
-                    Text(
-                        text = answer.thinking,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontStyle = FontStyle.Italic,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-            }
         }
     }
 }
@@ -463,6 +569,7 @@ private fun AnswerDock(
     onConfidenceSelect: (Confidence) -> Unit,
     onSubmit: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     val isCurrent = draftQuestionId == question.callId
     val answer = if (isCurrent) draftAnswer else ""
     val thinking = if (isCurrent) draftThinking else ""
@@ -470,10 +577,15 @@ private fun AnswerDock(
     val choices = remember(question.callId, question.options) {
         optionsWithDontKnow(question.displayOptions())
     }
+    var showNoteField by remember(question.callId) { mutableStateOf(thinking.isNotBlank()) }
+    val hasAnswer = answer.isNotBlank()
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (question.options.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 choices.forEach { option ->
                     FilterChip(
                         selected = answer == option,
@@ -492,32 +604,65 @@ private fun AnswerDock(
                 shape = MaterialTheme.shapes.medium,
             )
         }
-        OutlinedTextField(
-            value = thinking,
-            onValueChange = onThinkingChange,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Think out loud (optional)") },
-            maxLines = 4,
-            shape = MaterialTheme.shapes.medium,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Confidence.entries.forEach { value ->
-                FilterChip(
-                    selected = confidence == value,
-                    onClick = { onConfidenceSelect(value) },
-                    label = { Text(confidenceLabel(value)) },
+
+        if (!showNoteField) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showNoteField = true }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "Add a note (optional)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant,
                 )
             }
+        } else {
+            OutlinedTextField(
+                value = thinking,
+                onValueChange = onThinkingChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Think out loud (optional)") },
+                maxLines = 4,
+                shape = MaterialTheme.shapes.medium,
+            )
         }
-        Button(
-            onClick = onSubmit,
-            enabled = answer.isNotBlank() && confidence != null,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-            shape = MaterialTheme.shapes.medium,
+
+        AnimatedVisibility(
+            visible = hasAnswer,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
         ) {
-            Text("Submit Answer")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Confidence.entries.forEach { value ->
+                        FilterChip(
+                            selected = confidence == value,
+                            onClick = { onConfidenceSelect(value) },
+                            label = { Text(confidenceLabel(value)) },
+                        )
+                    }
+                }
+                Button(
+                    onClick = onSubmit,
+                    enabled = hasAnswer && confidence != null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("Submit Answer")
+                }
+            }
         }
     }
 }
@@ -539,7 +684,7 @@ private fun Composer(
             modifier = Modifier.weight(1f),
             placeholder = { Text("Reply or ask about anything unclear") },
             maxLines = 4,
-            shape = MaterialTheme.shapes.medium,
+            shape = RoundedCornerShape(24.dp),
         )
         IconButton(
             onClick = onSend,

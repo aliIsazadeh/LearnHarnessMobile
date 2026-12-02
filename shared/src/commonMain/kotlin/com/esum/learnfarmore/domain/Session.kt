@@ -23,6 +23,8 @@ data class Session(
     /** Proposition ids this practice session should exercise. Empty for teach sessions. */
     val practiceTargets: List<String> = emptyList(),
     val practiceResults: List<PracticeResult> = emptyList(),
+    /** One sitting on one plan step. Empty for practice and for sessions that never opened a step. */
+    val stepRuns: List<StepRun> = emptyList(),
 )
 
 @Serializable
@@ -68,6 +70,33 @@ data class PlanStep(
 
 @Serializable
 enum class StepStatus { PENDING, ACTIVE, DONE }
+
+/** AI's coarse read of how solid the step is. The app's mastery percent is separate. */
+@Serializable
+enum class Knowledge { SOLID, PARTIAL, SHAKY }
+
+@Serializable
+data class StepDebrief(
+    val summary: String,
+    val knowledge: Knowledge,
+    val strengths: List<String> = emptyList(),
+    val gaps: List<String> = emptyList(),
+    val nextTip: String = "",
+)
+
+/** One sitting on one plan step. [fromMessage] is the hidden start marker; [toMessage] closes when the step is done. */
+@Serializable
+data class StepRun(
+    val stepId: String,
+    val attempt: Int = 1,
+    val fromMessage: Int,
+    val toMessage: Int? = null,
+    val startedAt: Long,
+    val completedAt: Long? = null,
+    val debrief: StepDebrief? = null,
+    /** Learner pressed Continue on the debrief. */
+    val acknowledged: Boolean = false,
+)
 
 @Serializable
 enum class Confidence { GUESS, UNSURE, CONFIDENT }

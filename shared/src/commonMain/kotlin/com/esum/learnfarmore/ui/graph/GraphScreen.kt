@@ -6,20 +6,22 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -28,11 +30,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ColorScheme
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -40,12 +46,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -61,6 +63,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -72,6 +75,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -118,10 +122,26 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
                     navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
                 ),
-                title = { Text("Knowledge Graph") },
+                title = { Text("Knowledge Graph", style = MaterialTheme.typography.titleMedium) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (tab == 0 && (fullGraph.propositions.isNotEmpty() || planNodes.isNotEmpty())) {
+                        IconButton(
+                            onClick = {
+                                zoom = 1f
+                                pan = Offset.Zero
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Reset view",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 },
             )
@@ -143,32 +163,60 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
                     onFoundations = { foundationsOnly = it; selectedId = null },
                 )
                 if (tab == 0) {
-                    NodeLegendBar(
-                        ideaCount = graph.propositions.size,
-                        onResetView = {
-                            zoom = 1f
-                            pan = Offset.Zero
-                        },
-                    )
-                    GraphCanvas(
-                        graph = graph,
-                        plan = planNodes,
-                        selectedId = selectedId,
-                        shakyIds = shakyIds,
-                        zoom = zoom,
-                        pan = pan,
-                        onTransform = { zoomChange, panChange ->
-                            zoom = (zoom * zoomChange).coerceIn(MIN_ZOOM, MAX_ZOOM)
-                            pan += panChange
-                        },
-                        onSelect = { selectedId = it },
-                        onOpenSession = onOpenSession,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                    )
-                    PropositionDetail(
+                    val totalNodes = graph.propositions.size + planNodes.size
+                    val totalLinks = remember(graph, planNodes) {
+                        graph.propositions.sumOf { it.premiseIds.size } + planNodes.sumOf { it.dependsOn.size }
+                    }
+                    // Interactive Map Surface with floating compact legend & node count pills (Graph Option A)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                    ) {
+                        GraphCanvas(
+                            graph = graph,
+                            plan = planNodes,
+                            selectedId = selectedId,
+                            shakyIds = shakyIds,
+                            zoom = zoom,
+                            pan = pan,
+                            onTransform = { zoomChange, panChange ->
+                                zoom = (zoom * zoomChange).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                                pan += panChange
+                            },
+                            onSelect = { selectedId = it },
+                            onOpenSession = onOpenSession,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        FloatingLegendPill(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(10.dp),
+                        )
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(10.dp),
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Text(
+                                text = "$totalNodes nodes • $totalLinks links",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    PropositionInspector(
                         graph = fullGraph,
                         shownCount = graph.propositions.size,
                         selectedId = selectedId,
+                        shakyIds = shakyIds,
                         sessions = sessions,
                         json = container.json,
                         onSelect = { selectedId = it },
@@ -195,7 +243,7 @@ private fun GraphEmptyState(modifier: Modifier = Modifier) {
         Card(
             shape = MaterialTheme.shapes.medium,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Column(
                 modifier = Modifier.padding(20.dp),
@@ -217,79 +265,77 @@ private fun GraphModeSwitcher(
     selectedTab: Int,
     onSelectTab: (Int) -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = colors.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 val options = listOf("Map", "List")
-                SingleChoiceSegmentedButtonRow {
+                Row(
+                    modifier = Modifier
+                        .widthIn(min = 220.dp, max = 260.dp)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(colors.surfaceContainerHigh)
+                        .padding(3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     options.forEachIndexed { index, label ->
-                        SegmentedButton(
-                            selected = selectedTab == index,
-                            onClick = { onSelectTab(index) },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                inactiveContainerColor = MaterialTheme.colorScheme.surface,
-                                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
+                        val selected = selectedTab == index
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(50))
+                                .clickable { onSelectTab(index) },
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) colors.surfaceContainerLowest else colors.surfaceContainerHigh,
+                            shadowElevation = if (selected) 1.dp else 0.dp,
                         ) {
-                            Text(label)
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) colors.onSurface else colors.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = colors.outlineVariant)
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NodeLegendBar(
-    ideaCount: Int,
-    onResetView: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+private fun FloatingLegendPill(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
+        color = colors.surfaceContainerLowest.copy(alpha = 0.92f),
+        border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
-        FlowRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            LegendItem(label = "Held idea", color = MaterialTheme.colorScheme.secondary, isCircle = true)
-            LegendItem(label = "Shaky", color = MaterialTheme.colorScheme.error, isCircle = true)
-            LegendItem(label = "Done step", color = MaterialTheme.colorScheme.tertiary, isCircle = false)
-            LegendItem(label = "Active step", color = MaterialTheme.colorScheme.primary, isCircle = false)
-            LegendItem(label = "Pending step", color = MaterialTheme.colorScheme.outline, isCircle = false)
-            Text(
-                text = "$ideaCount ideas",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        TextButton(
-            onClick = onResetView,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Default.Refresh,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(4.dp))
-            Text("Reset view", style = MaterialTheme.typography.labelMedium)
+            LegendItem(label = "Held", color = colors.secondary, isCircle = true)
+            LegendItem(label = "Shaky", color = colors.error, isCircle = true)
+            LegendItem(label = "Done", color = colors.tertiary, isCircle = false)
+            LegendItem(label = "Active", color = colors.primary, isCircle = false)
         }
     }
 }
@@ -298,11 +344,11 @@ private fun NodeLegendBar(
 private fun LegendItem(label: String, color: Color, isCircle: Boolean) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(10.dp)
+                .size(8.dp)
                 .background(
                     color = color,
                     shape = if (isCircle) CircleShape else RoundedCornerShape(2.dp),
@@ -481,103 +527,294 @@ private fun DrawScope.drawArrow(from: Offset, to: Offset, color: Color, inset: F
     drawLine(color, tip, Offset(tip.x - cos(angle + ARROW_ANGLE) * head, tip.y - sin(angle + ARROW_ANGLE) * head), strokeWidth = stroke)
 }
 
+/**
+ * Graph Option A Inspector Sheet: clean elevated bottom sheet with drag handle,
+ * status badge + source session, numbered premises, derived conclusions with chevrons,
+ * and a primary-tinted "Open related session" button.
+ */
 @Composable
-private fun PropositionDetail(
+private fun PropositionInspector(
     graph: KnowledgeGraph,
     shownCount: Int,
     selectedId: String?,
+    shakyIds: Set<String>,
     sessions: List<Session>,
     json: Json,
     onSelect: (String) -> Unit,
     onOpenSession: (String) -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
     val proposition = selectedId?.let(graph::byId)
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        color = colors.surfaceContainerLowest,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        shadowElevation = 4.dp,
     ) {
         Column(
             modifier = Modifier
-                .heightIn(max = 280.dp)
+                .fillMaxWidth()
+                .heightIn(max = 310.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // Subtle centered drag handle pill
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(colors.outlineVariant),
+                )
+            }
+
             if (proposition == null) {
                 Text(
-                    "$shownCount ideas. Tap one to see what it rests on and where it came from. Pinch to zoom.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "$shownCount ideas · Tap any node to inspect its premises and evidence, or pinch to zoom.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
                 )
             } else {
-                Surface(
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                val isShaky = proposition.id in shakyIds
+                val session = sessions.firstOrNull { it.id == proposition.sessionId }
+
+                // Badge + Learned-in meta row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = "HELD PROPOSITION",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-                Text(
-                    text = proposition.statement,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                val (premises, conclusions) = propositionLinks(graph, proposition.id)
-                LinkedIdeas("Follows from", premises, onSelect)
-                LinkedIdeas("Leads to", conclusions, onSelect)
-                val chain = graph.chainTo(proposition.id)
-                if (chain.size > 1) {
-                    Text("Reasoning chain", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    chain.forEachIndexed { index, step ->
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (isShaky) colors.errorContainer else colors.tertiaryContainer,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            if (!isShaky) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = colors.tertiary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                            Text(
+                                text = if (isShaky) "SHAKY · NEEDS PRACTICE" else "HELD PROPOSITION",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isShaky) colors.error else colors.tertiary,
+                            )
+                        }
+                    }
+                    if (session != null) {
                         Text(
-                            "${index + 1}. ${step.statement}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.fillMaxWidth().clickable { onSelect(step.id) }.padding(vertical = 2.dp),
+                            text = session.goal,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .widthIn(max = 160.dp),
                         )
                     }
                 }
-                val session = sessions.firstOrNull { it.id == proposition.sessionId }
-                if (session != null && proposition.evidence.isNotEmpty()) {
-                    val asked = remember(session.messages) {
-                        session.transcript(json).filterIsInstance<TranscriptItem.Asked>().associateBy { it.question.callId }
-                    }
-                    val exchanges = proposition.evidence.mapNotNull { asked[it] }.filter { it.answer != null }
-                    if (exchanges.isNotEmpty()) {
-                        Text("Why we think you hold this", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                        exchanges.forEach { item ->
-                            val answer = item.answer ?: return@forEach
-                            Text("Q: ${item.question.prompt}", style = MaterialTheme.typography.bodyMedium)
+
+                // Statement Title
+                Text(
+                    text = proposition.statement,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onSurface,
+                )
+
+                val (premises, conclusions) = propositionLinks(graph, proposition.id)
+
+                // Numbered Premises (Graph Option A)
+                if (premises.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                "A: ${answer.answer} (${answer.confidence.name.lowercase()})",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = "Linked Premises & Foundations",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.primary,
                             )
-                            if (answer.thinking.isNotBlank()) {
-                                Text(
-                                    answer.thinking,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontStyle = FontStyle.Italic,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            Text(
+                                text = "${premises.size} ${if (premises.size == 1) "prior" else "priors"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                        premises.forEachIndexed { index, idea ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.surfaceContainerLow,
+                                border = BorderStroke(1.dp, colors.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect(idea.id) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.primaryContainer),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "${index + 1}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.onPrimaryContainer,
+                                        )
+                                    }
+                                    Text(
+                                        text = idea.statement,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                             }
                         }
                     }
                 }
+
+                // Derived Conclusions with trailing chevron (Graph Option A)
+                if (conclusions.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Leads to ${conclusions.size} derived ${if (conclusions.size == 1) "conclusion" else "conclusions"}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primary,
+                        )
+                        conclusions.forEach { idea ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.surfaceContainerLow,
+                                border = BorderStroke(1.dp, colors.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect(idea.id) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = idea.statement,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = colors.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Reasoning chain
+                val chain = graph.chainTo(proposition.id)
+                if (chain.size > 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Reasoning chain",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primary,
+                        )
+                        chain.forEachIndexed { index, step ->
+                            Text(
+                                "${index + 1}. ${step.statement}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect(step.id) }
+                                    .padding(vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Evidence Q&A
+                if (session != null && proposition.evidence.isNotEmpty()) {
+                    val asked = remember(session.messages) {
+                        session.transcript(json)
+                            .filterIsInstance<TranscriptItem.Asked>()
+                            .associateBy { it.question.callId }
+                    }
+                    val exchanges = proposition.evidence.mapNotNull { asked[it] }.filter { it.answer != null }
+                    if (exchanges.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Why we think you hold this",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.primary,
+                            )
+                            exchanges.forEach { item ->
+                                val answer = item.answer ?: return@forEach
+                                Text("Q: ${item.question.prompt}", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "A: ${answer.answer} (${answer.confidence.name.lowercase()})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                                if (answer.thinking.isNotBlank()) {
+                                    Text(
+                                        answer.thinking,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontStyle = FontStyle.Italic,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Primary action: Open related session
                 if (session != null) {
-                    TextButton(
+                    Button(
                         onClick = { onOpenSession(session.id) },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.primaryContainer,
+                            contentColor = colors.onPrimaryContainer,
+                        ),
                     ) {
                         Text(
-                            text = "Open session: ${session.goal}",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = "Open related session",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -595,40 +832,28 @@ private fun GraphFilters(
     onFoundations: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        FilterChip(selected = foundationsOnly, onClick = { onFoundations(!foundationsOnly) }, label = { Text("Foundations only") })
+        FilterChip(
+            selected = foundationsOnly,
+            onClick = { onFoundations(!foundationsOnly) },
+            label = { Text("Foundations only") },
+        )
         if (sessions.size > 1) {
-            FilterChip(selected = sessionFilter == null, onClick = { onSession(null) }, label = { Text("All sessions") })
+            FilterChip(
+                selected = sessionFilter == null,
+                onClick = { onSession(null) },
+                label = { Text("All sessions") },
+            )
             sessions.forEach { session ->
                 FilterChip(
                     selected = sessionFilter == session.id,
                     onClick = { onSession(session.id) },
                     label = { Text(session.goal, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LinkedIdeas(label: String, ideas: List<Proposition>, onSelect: (String) -> Unit) {
-    if (ideas.isEmpty()) return
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-        ideas.forEach { idea ->
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth().clickable { onSelect(idea.id) },
-            ) {
-                Text(
-                    text = idea.statement,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
             }
         }
@@ -644,13 +869,17 @@ private fun PropositionList(graph: KnowledgeGraph, modifier: Modifier, onSelect:
     ) {
         items(graph.propositions.asReversed(), key = { it.id }) { proposition ->
             Card(
-                modifier = Modifier.fillMaxWidth().clickable { onSelect(proposition.id) },
-                shape = MaterialTheme.shapes.medium,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelect(proposition.id) },
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
