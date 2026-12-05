@@ -36,16 +36,19 @@ class TeachingAgent(
             val reply = client.complete(
                 prompt = TeachingPrompt.parts(state.session, state.graph),
                 messages = state.session.modelMessages(),
-                tools = when {
-                    state.session.isPractice() -> TeacherTools.practiceSpecs
-                    state.session.isTeaching() -> TeacherTools.specs
-                    else -> TeacherTools.proberSpecs
-                },
+                tools = TeachingPrompt.toolsFor(state.session),
             )
             if (reply.text.isBlank() && reply.toolCalls.isEmpty()) {
                 throw ModelException("The model returned an empty reply.")
             }
-            state = apply(state, reply)
+            state = apply(state, reply).let { next ->
+                val input = reply.usage?.input
+                if (input != null && input > 0) {
+                    next.copy(session = next.session.copy(lastInputTokens = input))
+                } else {
+                    next
+                }
+            }
             onUpdate(state)
         }
         return state

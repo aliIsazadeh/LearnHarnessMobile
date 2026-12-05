@@ -98,14 +98,17 @@ class OpenAiCompatibleClient(
                         }
                     }
                 }
-                putJsonArray("tools") {
-                    tools.forEach { tool ->
-                        addJsonObject {
-                            put("type", "function")
-                            putJsonObject("function") {
-                                put("name", tool.name)
-                                put("description", tool.description)
-                                put("parameters", tool.parameters)
+                // Some gateways reject an empty tools array (e.g. summarizer / no-tool turns).
+                if (tools.isNotEmpty()) {
+                    putJsonArray("tools") {
+                        tools.forEach { tool ->
+                            addJsonObject {
+                                put("type", "function")
+                                putJsonObject("function") {
+                                    put("name", tool.name)
+                                    put("description", tool.description)
+                                    put("parameters", tool.parameters)
+                                }
                             }
                         }
                     }

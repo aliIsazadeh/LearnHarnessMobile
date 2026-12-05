@@ -35,14 +35,17 @@ internal object TeachingPrompt {
                         appendLine("- ${step.id} [${step.status.name.lowercase()}] ${step.title}$after")
                     }
                 }
-                if (session.probeSummary.isNotBlank()) {
-                    appendLine()
-                    appendLine("## Probe summary (also in the first user message)")
-                    appendLine(session.probeSummary)
-                }
+                // Probe / compaction checkpoints live only in modelMessages() — do not duplicate here.
             }
         }
         return PromptParts(stable = stable, dynamic = dynamic)
+    }
+
+    /** Tools the next teacher complete() would advertise for [session]. */
+    fun toolsFor(session: Session): List<ToolSpec> = when {
+        session.isPractice() -> TeacherTools.practiceSpecs
+        session.isTeaching() -> TeacherTools.specs
+        else -> TeacherTools.proberSpecs
     }
 
     private const val PROBER = """

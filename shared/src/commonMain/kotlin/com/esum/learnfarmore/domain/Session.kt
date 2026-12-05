@@ -19,6 +19,14 @@ data class Session(
     /** What the prober learned. The teacher starts from this and only sees messages from [teachingFrom] on. */
     val probeSummary: String = "",
     val teachingFrom: Int = 0,
+    /**
+     * Mid-session context compaction checkpoint. When set, the model sees this summary plus
+     * [messages] from [contextFrom] on — full history stays on disk for UI/trail/graph.
+     */
+    val contextSummary: String = "",
+    val contextFrom: Int = 0,
+    /** Last provider-reported input tokens for the teaching projection; used as a compaction budget anchor. */
+    val lastInputTokens: Int? = null,
     val kind: SessionKind = SessionKind.TEACH,
     /** Proposition ids this practice session should exercise. Empty for teach sessions. */
     val practiceTargets: List<String> = emptyList(),

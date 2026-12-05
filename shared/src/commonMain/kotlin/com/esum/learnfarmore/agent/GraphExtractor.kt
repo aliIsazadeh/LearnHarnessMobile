@@ -87,7 +87,8 @@ class GraphExtractor(
     }
 
     private companion object {
-        const val MAX_EXISTING = 120
+        /** Cap existing graph in the extract prompt — ids + statements only for the newest slice. */
+        const val MAX_EXISTING = 40
 
         const val EXTRACTION = """
 You read a teaching conversation and record the propositions the learner now holds, using record_proposition.

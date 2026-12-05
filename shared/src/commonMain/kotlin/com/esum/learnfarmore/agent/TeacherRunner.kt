@@ -84,7 +84,7 @@ class TeacherRunner(
 
     /** [onTeacherDone] lets the learner answer while the graph extraction call is still running. */
     private suspend fun teach(sessionId: String, onTeacherDone: () -> Unit): RunState {
-        val session = sessions.get(sessionId) ?: return RunState()
+        var session = sessions.get(sessionId) ?: return RunState()
         val provider = settings.settings.value
         val apiKey = settings.activeApiKey().orEmpty()
         if (apiKey.isBlank() && provider.requiresApiKey()) {
@@ -92,10 +92,15 @@ class TeacherRunner(
         }
         val client = clientFor(provider, apiKey)
         val labels = sessions.sessions.value.associate { it.id to it.goal }
-        val turn = TeachingAgent(client, clock, maxProbes = provider.probeLimit)
-            .run(TeachingState(session, graph.graph.value, labels)) { update ->
-                sessions.save(update.session)
-            }
+        val compactor = ContextCompactor(client, clock)
+        val beforeCompact = session
+        session = compactor.compactIfNeeded(session, provider.provider, provider.model)
+        if (session != beforeCompact) {
+            sessions.save(session)
+            session = sessions.get(sessionId) ?: session
+        }
+
+        val turn = runTeacher(session, client, labels, provider.probeLimit, overflowRetry = true, compactor, provider)
         onTeacherDone()
         if (turn.session.needsExtraction()) {
             val extracted = GraphExtractor(client, clock).extract(turn.session, turn.graph)
@@ -106,5 +111,35 @@ class TeacherRunner(
             }
         }
         return RunState()
+    }
+
+    private suspend fun runTeacher(
+        session: Session,
+        client: ModelClient,
+        labels: Map<String, String>,
+        maxProbes: Int?,
+        overflowRetry: Boolean,
+        compactor: ContextCompactor,
+        provider: ProviderSettings,
+    ): TeachingState {
+        return try {
+            TeachingAgent(client, clock, maxProbes = maxProbes)
+                .run(TeachingState(session, graph.graph.value, labels)) { update ->
+                    sessions.save(update.session)
+                }
+        } catch (e: Exception) {
+            if (!overflowRetry || !ContextCompactor.isContextOverflow(e)) throw e
+            val compacted = compactor.compactIfNeeded(
+                sessions.get(session.id) ?: session,
+                provider.provider,
+                provider.model,
+                force = true,
+            )
+            if (compacted.contextFrom == session.contextFrom && compacted.contextSummary == session.contextSummary) {
+                throw e
+            }
+            sessions.save(compacted)
+            runTeacher(compacted, client, labels, maxProbes, overflowRetry = false, compactor, provider)
+        }
     }
 }

@@ -102,6 +102,7 @@ class ProviderMappingTest {
         )
         val messages = request.getValue("messages").jsonArray.map { it.jsonObject }
         assertEquals(listOf("system", "user"), messages.map { it.str("role") })
+        assertFalse("tools" in request)
     }
 
     @Test
