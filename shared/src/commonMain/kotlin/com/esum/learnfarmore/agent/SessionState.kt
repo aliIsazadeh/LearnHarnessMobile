@@ -36,13 +36,31 @@ fun Session.isTeaching(): Boolean = kind == SessionKind.TEACH && (phase == Sessi
 
 fun Session.isPractice(): Boolean = kind == SessionKind.PRACTICE
 
-/** What the model sees: the teacher starts fresh from the probe summary, not from the probing chat. */
-fun Session.modelMessages(): List<LhMessage> =
-    if (kind == SessionKind.TEACH && phase == SessionPhase.TEACHING && probeSummary.isNotBlank()) {
-        listOf(LhMessage.User("What the learner holds and wants, from probing:\n$probeSummary")) + messages.drop(teachingFrom)
-    } else {
-        messages
-    }
+/** Fixed marker so a compaction checkpoint is never mistaken for learner speech. */
+internal const val CONTEXT_CHECKPOINT_PREFIX = "Session checkpoint (not the learner):\n"
+
+/**
+ * What the model sees for the next complete() call.
+ * Prefers the latest compaction checkpoint; otherwise the probe→teach cut; otherwise the full transcript.
+ * Only one summary is ever prepended (never stacked).
+ */
+fun Session.modelMessages(): List<LhMessage> = when {
+    contextSummary.isNotBlank() ->
+        listOf(LhMessage.User(CONTEXT_CHECKPOINT_PREFIX + contextSummary.trim())) +
+            messages.drop(contextFrom.coerceIn(0, messages.size))
+    kind == SessionKind.TEACH && phase == SessionPhase.TEACHING && probeSummary.isNotBlank() ->
+        listOf(LhMessage.User("What the learner holds and wants, from probing:\n$probeSummary")) +
+            messages.drop(teachingFrom.coerceIn(0, messages.size))
+    else -> messages
+}
+
+/** Absolute index into [Session.messages] where the current model projection's transcript starts. */
+fun Session.modelTranscriptFrom(): Int = when {
+    contextSummary.isNotBlank() -> contextFrom.coerceIn(0, messages.size)
+    kind == SessionKind.TEACH && phase == SessionPhase.TEACHING && probeSummary.isNotBlank() ->
+        teachingFrom.coerceIn(0, messages.size)
+    else -> 0
+}
 
 /** Oldest held ideas first, capped for a short practice run. */
 fun KnowledgeGraph.practiceTargets(limit: Int = 4): List<String> =
@@ -98,10 +116,13 @@ fun newPracticeSession(id: String, targetIds: List<String>, graph: KnowledgeGrap
     )
 }
 
-fun Session.withAnswer(question: Question, answer: LearnerAnswer, json: Json, now: Long): Session = copy(
-    messages = messages + LhMessage.ToolResult(question.callId, json.encodeToString(LearnerAnswer.serializer(), answer)),
-    updatedAt = now,
-)
+fun Session.withAnswer(question: Question, answer: LearnerAnswer, json: Json, now: Long): Session {
+    val graded = answer.copy(correct = question.isCorrect(answer.answer))
+    return copy(
+        messages = messages + LhMessage.ToolResult(question.callId, json.encodeToString(LearnerAnswer.serializer(), graded)),
+        updatedAt = now,
+    )
+}
 
 fun Session.withLearnerMessage(text: String, now: Long): Session = copy(
     messages = messages + LhMessage.User(text.trim()),

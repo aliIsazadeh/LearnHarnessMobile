@@ -34,12 +34,13 @@ class GraphExtractor(
     suspend fun extract(session: Session, graph: KnowledgeGraph): KnowledgeGraph {
         val system = systemPrompt(graph)
         val messages = mutableListOf<LhMessage>(LhMessage.User(transcript(session.messages.drop(session.graphedThrough))))
-        var reply = client.complete(system, messages, listOf(TeacherTools.recordPropositionSpec))
+        val prompt = PromptParts(stable = system)
+        var reply = client.complete(prompt, messages, listOf(TeacherTools.recordPropositionSpec))
         if (reply.toolCalls.isEmpty()) {
             // Models sometimes answer in text instead of calling the tool; ask once more for the tool calls.
             messages += LhMessage.Assistant(reply.text)
             messages += LhMessage.User("Call record_proposition for each claim the learner now holds. If none, reply with no tool call.")
-            reply = client.complete(system, messages, listOf(TeacherTools.recordPropositionSpec))
+            reply = client.complete(prompt, messages, listOf(TeacherTools.recordPropositionSpec))
         }
         return reply.toolCalls
             .filter { it.name == TeacherTools.RECORD_PROPOSITION }
@@ -86,7 +87,8 @@ class GraphExtractor(
     }
 
     private companion object {
-        const val MAX_EXISTING = 120
+        /** Cap existing graph in the extract prompt — ids + statements only for the newest slice. */
+        const val MAX_EXISTING = 40
 
         const val EXTRACTION = """
 You read a teaching conversation and record the propositions the learner now holds, using record_proposition.

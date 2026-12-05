@@ -14,6 +14,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ProviderMappingTest {
@@ -25,6 +27,7 @@ class ProviderMappingTest {
         LhMessage.Assistant("Let's start.", listOf(call)),
         LhMessage.ToolResult("call_1", """{"answer":"gravity"}"""),
     )
+    private val prompt = PromptParts(stable = "Stable doctrine.", dynamic = "Goal: tides")
 
     private fun JsonObject.str(key: String) = getValue(key).jsonPrimitive.content
 
@@ -41,22 +44,30 @@ class ProviderMappingTest {
     }
 
     @Test
-    fun anthropicRequestDeclaresTools() {
-        val request = AnthropicClient.buildRequest("model-x", "system", transcript, TeacherTools.specs)
+    fun anthropicRequestCachesStableSystemAndLastTool() {
+        val request = AnthropicClient.buildRequest("model-x", prompt, transcript, TeacherTools.specs)
+
+        val system = request.getValue("system").jsonArray.map { it.jsonObject }
+        assertEquals(2, system.size)
+        assertEquals("Stable doctrine.", system[0].str("text"))
+        assertEquals("ephemeral", system[0].getValue("cache_control").jsonObject.str("type"))
+        assertEquals("Goal: tides", system[1].str("text"))
+        assertFalse("cache_control" in system[1])
 
         val tools = request.getValue("tools").jsonArray.map { it.jsonObject }
         assertEquals(TeacherTools.specs.map { it.name }, tools.map { it.str("name") })
-        assertTrue(tools.all { "input_schema" in it })
-        assertEquals("system", request.str("system"))
+        assertTrue(tools.dropLast(1).none { "cache_control" in it })
+        assertEquals("ephemeral", tools.last().getValue("cache_control").jsonObject.str("type"))
     }
 
     @Test
-    fun anthropicParsesTextAndToolUse() {
+    fun anthropicParsesTextToolUseAndUsage() {
         val body = """
             {"content":[
               {"type":"text","text":"Here is the idea."},
               {"type":"tool_use","id":"toolu_1","name":"ask_question","input":{"prompt":"Predict?","purpose":"predict"}}
-            ],"stop_reason":"tool_use"}
+            ],"stop_reason":"tool_use",
+            "usage":{"input_tokens":100,"output_tokens":20,"cache_read_input_tokens":80,"cache_creation_input_tokens":10}}
         """
 
         val reply = AnthropicClient.parseResponse(json, body)
@@ -65,25 +76,42 @@ class ProviderMappingTest {
         val parsed = reply.toolCalls.single()
         assertEquals("toolu_1", parsed.id)
         assertEquals(QuestionPurpose.PREDICT, parsed.toQuestion()?.purpose)
+        assertEquals(TokenUsage(input = 100, output = 20, cacheRead = 80, cacheWrite = 10), reply.usage)
     }
 
     @Test
-    fun openAiSendsToolCallsAndToolMessages() {
-        val request = OpenAiCompatibleClient.buildRequest("model-x", "system", transcript, TeacherTools.specs)
+    fun openAiSendsStableThenDynamicSystemThenHistory() {
+        val request = OpenAiCompatibleClient.buildRequest("model-x", prompt, transcript, TeacherTools.specs)
 
         val messages = request.getValue("messages").jsonArray.map { it.jsonObject }
-        assertEquals(listOf("system", "user", "assistant", "tool"), messages.map { it.str("role") })
-        val function = messages[2].getValue("tool_calls").jsonArray.single().jsonObject.getValue("function").jsonObject
+        assertEquals(listOf("system", "system", "user", "assistant", "tool"), messages.map { it.str("role") })
+        assertEquals("Stable doctrine.", messages[0].str("content"))
+        assertEquals("Goal: tides", messages[1].str("content"))
+        val function = messages[3].getValue("tool_calls").jsonArray.single().jsonObject.getValue("function").jsonObject
         assertEquals("""{"prompt":"Why?"}""", function.str("arguments"))
-        assertEquals("call_1", messages[3].str("tool_call_id"))
+        assertEquals("call_1", messages[4].str("tool_call_id"))
     }
 
     @Test
-    fun openAiParsesStringArgumentsAndNullContent() {
+    fun openAiOmitsBlankDynamicSystem() {
+        val request = OpenAiCompatibleClient.buildRequest(
+            "model-x",
+            PromptParts(stable = "Only stable."),
+            listOf(LhMessage.User("hi")),
+            emptyList(),
+        )
+        val messages = request.getValue("messages").jsonArray.map { it.jsonObject }
+        assertEquals(listOf("system", "user"), messages.map { it.str("role") })
+        assertFalse("tools" in request)
+    }
+
+    @Test
+    fun openAiParsesStringArgumentsNullContentAndCachedTokens() {
         val body = """
             {"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[
               {"id":"call_9","type":"function","function":{"name":"record_proposition","arguments":"{\"statement\":\"Tides follow the moon.\"}"}}
-            ]}}]}
+            ]}}],
+            "usage":{"prompt_tokens":200,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":150}}}
         """
 
         val reply = OpenAiCompatibleClient.parseResponse(json, body)
@@ -91,6 +119,7 @@ class ProviderMappingTest {
         assertEquals("", reply.text)
         val arguments = reply.toolCalls.single().arguments
         assertEquals(JsonPrimitive("Tides follow the moon."), arguments["statement"])
+        assertEquals(TokenUsage(input = 200, output = 5, cacheRead = 150, cacheWrite = null), reply.usage)
     }
 
     @Test
@@ -100,6 +129,7 @@ class ProviderMappingTest {
         val reply = OpenAiCompatibleClient.parseResponse(json, body)
 
         assertEquals(JsonObject(emptyMap()), reply.toolCalls.single().arguments)
+        assertNull(reply.usage)
     }
 
     @Test
@@ -117,7 +147,8 @@ class ProviderMappingTest {
         assertEquals(listOf("user"), anthropic.map { it.jsonObject.str("role") })
         assertEquals(2, anthropic.single().jsonObject.getValue("content").jsonArray.size)
 
-        val openAi = OpenAiCompatibleClient.buildRequest("m", "s", history, emptyList()).getValue("messages").jsonArray
+        val openAi = OpenAiCompatibleClient.buildRequest("m", PromptParts("s"), history, emptyList())
+            .getValue("messages").jsonArray
         assertEquals(listOf("system", "user", "user"), openAi.map { it.jsonObject.str("role") })
     }
 

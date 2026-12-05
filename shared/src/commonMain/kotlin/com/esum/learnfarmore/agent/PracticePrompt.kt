@@ -5,32 +5,25 @@ import com.esum.learnfarmore.domain.Session
 
 internal object PracticePrompt {
 
-    fun system(session: Session, graph: KnowledgeGraph): String = buildString {
-        appendLine(METHOD.trim())
-        appendLine()
-        appendLine(STYLE.trim())
-        appendLine()
-        appendLine("## Practice goal")
-        appendLine(session.goal)
-        appendLine()
-        appendLine("## Target propositions")
-        val targets = session.practiceTargets.mapNotNull { id -> graph.byId(id)?.let { id to it.statement } }
-        if (targets.isEmpty()) {
-            appendLine("None listed. Pick held ideas from the knowledge graph below.")
-        } else {
-            targets.forEach { (id, statement) -> appendLine("- $id: $statement") }
+    fun parts(session: Session, graph: KnowledgeGraph = KnowledgeGraph()): PromptParts {
+        val stable = buildString {
+            appendLine(METHOD.trim())
+            appendLine()
+            append(STYLE.trim())
         }
-        appendLine()
-        appendLine("## Knowledge graph")
-        val propositions = graph.propositions.takeLast(120)
-        if (propositions.isEmpty()) {
-            appendLine("Empty.")
-        } else {
-            propositions.forEach { proposition ->
-                val premises = if (proposition.premiseIds.isEmpty()) "" else " (from ${proposition.premiseIds.joinToString()})"
-                appendLine("- ${proposition.id}: ${proposition.statement}$premises")
+        val dynamic = buildString {
+            appendLine("## Practice goal")
+            appendLine(session.goal)
+            appendLine()
+            appendLine("## Target propositions")
+            val targets = session.practiceTargets.mapNotNull { id -> graph.byId(id)?.let { id to it.statement } }
+            if (targets.isEmpty()) {
+                appendLine("None listed. Use list_sessions and list_propositions to find held ideas to practice.")
+            } else {
+                targets.forEach { (id, statement) -> appendLine("- $id: $statement") }
             }
         }
+        return PromptParts(stable = stable, dynamic = dynamic)
     }
 
     private const val METHOD = """
@@ -41,6 +34,8 @@ How to practice
 2. After a wrong answer or a GUESS/UNSURE correct answer, you may call give_hint once with a short nudge. Do not hint before they have answered the current problem.
 3. When you know whether they recalled the idea, call record_practice_result with the proposition_id and passed or failed, then move on or finish.
 4. Cover the listed targets. Stop when each has a result or the learner is stuck after a hint and a second try.
+5. There is no full knowledge graph in this prompt. Use list_sessions and list_propositions when you need more of the map than the listed targets.
+6. The next problem on an idea is one notch harder after a confident correct answer with no hint, and one notch easier after a miss, a guess, an unsure answer, or a hint.
 """
 
     private const val STYLE = """

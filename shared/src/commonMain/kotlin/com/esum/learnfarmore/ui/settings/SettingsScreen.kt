@@ -18,21 +18,23 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -59,11 +61,13 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.esum.learnfarmore.AppContainer
 import com.esum.learnfarmore.agent.TeachingPrompt
 import com.esum.learnfarmore.data.ProviderKind
+import com.esum.learnfarmore.data.SavedToken
 import com.esum.learnfarmore.data.SessionDisplayMode
 import kotlin.time.Instant
 
@@ -75,9 +79,10 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     var showApiKey by rememberSaveable { mutableStateOf(false) }
     var showPrompt by remember { mutableStateOf(false) }
+    var pendingDeleteToken by remember { mutableStateOf<SavedToken?>(null) }
 
     LaunchedEffect(state.savedCount) {
-        if (state.savedCount > 0) snackbar.showSnackbar("Settings saved")
+        if (state.savedCount > 0) snackbar.showSnackbar(state.statusMessage.ifBlank { "Settings saved" })
     }
 
     Scaffold(
@@ -117,6 +122,58 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             LocalStorageBanner()
+
+            SettingsSectionCard(title = "Saved tokens") {
+                Text(
+                    text = "Tap a saved token to switch providers or accounts. Adding or selecting a token never deletes your other keys.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (state.savedTokens.isEmpty()) {
+                    Text(
+                        text = "No saved tokens yet. Add one below.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.savedTokens.forEach { token ->
+                            SavedTokenCard(
+                                token = token,
+                                isSelected = token.id == state.activeTokenId,
+                                onSelect = { viewModel.selectToken(token.id) },
+                                onDelete = { pendingDeleteToken = token },
+                            )
+                        }
+                    }
+                }
+            }
+
+            pendingDeleteToken?.let { token ->
+                AlertDialog(
+                    onDismissRequest = { pendingDeleteToken = null },
+                    title = { Text("Remove saved token?") },
+                    text = {
+                        val hintPart = token.keyHint.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                        Text("Remove ${tokenDisplayTitle(token)}$hintPart? Your other saved tokens will stay untouched.")
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                viewModel.removeToken(token.id)
+                                pendingDeleteToken = null
+                            },
+                        ) {
+                            Text("Remove", color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingDeleteToken = null }) {
+                            Text("Cancel")
+                        }
+                    },
+                )
+            }
 
             SettingsSectionCard(title = "Model provider") {
                 FlowRow(
@@ -176,16 +233,24 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                 )
             }
 
-            SettingsSectionCard(title = "Security & credentials") {
+            SettingsSectionCard(title = "Add API token") {
+                OutlinedTextField(
+                    value = state.tokenLabel,
+                    onValueChange = viewModel::setTokenLabel,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Token name (optional)") },
+                    placeholder = { Text("e.g. Work Anthropic, OpenRouter") },
+                    singleLine = true,
+                )
                 OutlinedTextField(
                     value = state.apiKey,
                     onValueChange = viewModel::setApiKey,
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text("API key") },
-                    placeholder = {
-                        Text(if (state.hasStoredKey) "Saved. Enter a new key to replace it." else "Paste your key")
+                    placeholder = { Text("Paste a key to add to your saved tokens") },
+                    supportingText = {
+                        Text("Stored encrypted on this device. Adding a key stacks it with your saved tokens without deleting existing ones.")
                     },
-                    supportingText = { Text("Stored encrypted on this device and sent only to your provider.") },
                     singleLine = true,
                     visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
@@ -195,19 +260,18 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                     },
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
                 )
-                if (state.hasStoredKey) {
-                    TextButton(
-                        onClick = viewModel::removeKey,
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Remove saved key")
-                    }
+                FilledTonalButton(
+                    onClick = viewModel::addToken,
+                    enabled = state.apiKey.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add token")
                 }
             }
 
@@ -364,6 +428,97 @@ private fun SettingsSectionCard(
         }
     }
 }
+
+@Composable
+private fun SavedTokenCard(
+    token: SavedToken,
+    isSelected: Boolean,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Card(
+        onClick = onSelect,
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+        ),
+        border = if (isSelected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            RadioButton(selected = isSelected, onClick = onSelect)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = tokenDisplayTitle(token),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isSelected) {
+                        Text(
+                            text = "Active",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Text(
+                    text = tokenSubtitle(token),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = tokenDetails(token),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Remove token",
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+internal fun tokenDisplayTitle(token: SavedToken): String =
+    token.label.trim().ifEmpty { providerLabel(token.provider) }
+
+internal fun tokenSubtitle(token: SavedToken): String =
+    if (token.label.isNotBlank()) "${providerLabel(token.provider)} • ${token.model}" else token.model
+
+internal fun tokenDetails(token: SavedToken): String =
+    listOf(token.keyHint.trim(), token.baseUrl.trim())
+        .filter { it.isNotEmpty() }
+        .joinToString(" • ")
+        .ifEmpty { "Saved key" }
 
 internal fun providerLabel(provider: ProviderKind): String = when (provider) {
     ProviderKind.ANTHROPIC -> "Anthropic"

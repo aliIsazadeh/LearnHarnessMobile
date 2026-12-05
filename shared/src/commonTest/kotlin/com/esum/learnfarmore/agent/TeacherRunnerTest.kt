@@ -2,6 +2,7 @@ package com.esum.learnfarmore.agent
 
 import com.esum.learnfarmore.data.GraphRepository
 import com.esum.learnfarmore.data.JsonFileStore
+import com.esum.learnfarmore.data.ProviderKind
 import com.esum.learnfarmore.data.SecretStore
 import com.esum.learnfarmore.data.SessionRepository
 import com.esum.learnfarmore.data.SettingsRepository
@@ -10,6 +11,7 @@ import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
@@ -33,7 +35,7 @@ class TeacherRunnerTest {
 
     private class RecordingClient : ModelClient {
         var calls = 0
-        override suspend fun complete(system: String, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+        override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
             calls++
             if (tools.any { it.name == TeacherTools.RECORD_PROPOSITION }) {
                 val record = ToolCall("r$calls", TeacherTools.RECORD_PROPOSITION, buildJsonObject { put("statement", "Fact $calls") })
@@ -77,6 +79,8 @@ class TeacherRunnerTest {
         runner.start("a")
         runner.start("b")
         val states = runner.awaitIdle("a", "b")
+        // Idle means the learner can answer again; extraction for both turns may still be running.
+        graph.graph.first { it.propositions.size == 2 }
 
         assertTrue(states.values.none { it.error != null })
         assertEquals(2, graph.graph.value.propositions.map { it.id }.toSet().size)
@@ -96,6 +100,38 @@ class TeacherRunnerTest {
         assertEquals(SessionStatus.AwaitingLearner, sessions.get("a")!!.status())
     }
 
+    private class GatedExtractionClient(private val gate: CompletableDeferred<Unit>) : ModelClient {
+        override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+            if (tools.any { it.name == TeacherTools.RECORD_PROPOSITION }) {
+                gate.await()
+                return ModelReply("", listOf(ToolCall("r1", TeacherTools.RECORD_PROPOSITION, buildJsonObject { put("statement", "Fact") })))
+            }
+            return ModelReply("Noted.", emptyList())
+        }
+    }
+
+    @Test
+    fun learnerIsUnblockedBeforeGraphExtractionAndAnswerSurvives() = runTest {
+        sessions.save(finishedSession("a"))
+        val gate = CompletableDeferred<Unit>()
+        val runner = TeacherRunner(sessions, graph, SettingsRepository(store, MemorySecrets("api_key_anthropic" to "key")), { _, _ -> GatedExtractionClient(gate) }, { 1L })
+
+        runner.start("a")
+        runner.states.first { it["a"]?.running == false }
+        assertTrue(graph.graph.value.propositions.isEmpty())
+
+        runner.start("a") { it.withLearnerMessage("Late answer", 2L) }
+        // Input is saved on Dispatchers.IO before the second turn waits on the extraction lock.
+        sessions.sessions.first { list -> list.any { it.id == "a" && it.messages.any { m -> m is LhMessage.User && m.text == "Late answer" } } }
+        gate.complete(Unit)
+        runner.awaitIdle("a")
+        graph.graph.first { it.propositions.isNotEmpty() }
+
+        val session = sessions.get("a")!!
+        assertTrue(session.messages.any { it is LhMessage.User && it.text == "Late answer" })
+        assertTrue(graph.graph.value.propositions.isNotEmpty())
+    }
+
     @Test
     fun missingKeyIsReportedWithoutCallingTheModel() = runTest {
         sessions.save(newSession("a", "Why is the sky blue?", 0))
@@ -106,5 +142,37 @@ class TeacherRunnerTest {
 
         assertTrue(state.missingKey)
         assertEquals(0, client.calls)
+    }
+
+    @Test
+    fun switchesApiKeyWhenSelectingStackedToken() = runTest {
+        val usedKeys = mutableListOf<String>()
+        val settingsRepo = SettingsRepository(store, MemorySecrets())
+        val first = settingsRepo.addToken(ProviderKind.ANTHROPIC, "sk-first-1111", label = "First")
+        val second = settingsRepo.addToken(ProviderKind.GROK, "xai-second-2222", label = "Second")
+
+        val runner = TeacherRunner(
+            sessions = sessions,
+            graph = graph,
+            settings = settingsRepo,
+            clientFor = { _, apiKey ->
+                usedKeys += apiKey
+                client
+            },
+            clock = { 1L },
+        )
+
+        sessions.save(newSession("s1", "Topic 1", 0))
+        runner.start("s1")
+        runner.awaitIdle("s1")
+
+        settingsRepo.selectToken(first.id)
+        sessions.save(newSession("s2", "Topic 2", 0))
+        runner.start("s2")
+        runner.awaitIdle("s2")
+
+        assertEquals(listOf("xai-second-2222", "sk-first-1111"), usedKeys)
+        assertEquals(2, settingsRepo.settings.value.savedTokens.size)
+        assertEquals("xai-second-2222", settingsRepo.apiKeyForToken(second.id))
     }
 }
