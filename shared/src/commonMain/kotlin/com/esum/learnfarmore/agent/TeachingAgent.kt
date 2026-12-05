@@ -10,7 +10,12 @@ import com.esum.learnfarmore.domain.SessionPhase
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
 
-data class TeachingState(val session: Session, val graph: KnowledgeGraph)
+data class TeachingState(
+    val session: Session,
+    val graph: KnowledgeGraph,
+    /** Goals/labels for sessions that contributed graph propositions (id → goal). */
+    val sessionLabels: Map<String, String> = emptyMap(),
+)
 
 /**
  * Runs the teacher until it needs the learner: a pending question, a reply without tool calls,
@@ -29,7 +34,7 @@ class TeachingAgent(
         repeat(maxModelCalls) {
             if (state.session.status() != SessionStatus.NeedsTeacher) return state
             val reply = client.complete(
-                system = TeachingPrompt.system(state.session, state.graph),
+                prompt = TeachingPrompt.parts(state.session, state.graph),
                 messages = state.session.modelMessages(),
                 tools = when {
                     state.session.isPractice() -> TeacherTools.practiceSpecs
@@ -119,6 +124,12 @@ class TeachingAgent(
                         }
                     }
                 }
+                TeacherTools.LIST_SESSIONS, TeacherTools.LIST_PROPOSITIONS -> when {
+                    teaching && !practice -> Outcome.error("Graph lookup tools are not available while teaching.")
+                    call.name == TeacherTools.LIST_SESSIONS ->
+                        Outcome(GraphLookup.listSessions(state.graph, state.sessionLabels))
+                    else -> Outcome(GraphLookup.listPropositions(state.graph, call.arguments.string("session_id").orEmpty()))
+                }
                 TeacherTools.ASK_QUESTION -> Outcome.error("A question needs a non-empty prompt.")
                 else -> Outcome.error("Unknown tool: ${call.name}")
             }
@@ -136,7 +147,7 @@ class TeachingAgent(
             teachingFrom = if (handoff != null) messages.size else state.session.teachingFrom,
             practiceResults = practiceResults,
         )
-        return TeachingState(session, state.graph)
+        return TeachingState(session, state.graph, state.sessionLabels)
     }
 
     private fun recordPractice(call: ToolCall, session: Session, graph: KnowledgeGraph): Outcome {

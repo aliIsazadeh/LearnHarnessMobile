@@ -9,7 +9,23 @@ import kotlinx.serialization.json.JsonObject
 
 data class ToolSpec(val name: String, val description: String, val parameters: JsonObject)
 
-data class ModelReply(val text: String, val toolCalls: List<ToolCall>)
+/** Stable doctrine caches; dynamic session state sits after the cache breakpoint. */
+data class PromptParts(val stable: String, val dynamic: String = "") {
+    fun combined(): String = listOf(stable, dynamic).filter { it.isNotBlank() }.joinToString("\n\n")
+}
+
+data class TokenUsage(
+    val input: Int? = null,
+    val output: Int? = null,
+    val cacheRead: Int? = null,
+    val cacheWrite: Int? = null,
+)
+
+data class ModelReply(
+    val text: String,
+    val toolCalls: List<ToolCall>,
+    val usage: TokenUsage? = null,
+)
 
 class ModelException(message: String, val status: Int? = null) : Exception(message)
 
@@ -35,7 +51,7 @@ fun friendlyError(e: Throwable): FriendlyError {
 }
 
 interface ModelClient {
-    suspend fun complete(system: String, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply
+    suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply
 }
 
 /** Providers reject assistant turns with no content; older sessions may still contain them. */

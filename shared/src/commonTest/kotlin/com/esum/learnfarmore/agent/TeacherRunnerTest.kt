@@ -34,7 +34,7 @@ class TeacherRunnerTest {
 
     private class RecordingClient : ModelClient {
         var calls = 0
-        override suspend fun complete(system: String, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+        override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
             calls++
             if (tools.any { it.name == TeacherTools.RECORD_PROPOSITION }) {
                 val record = ToolCall("r$calls", TeacherTools.RECORD_PROPOSITION, buildJsonObject { put("statement", "Fact $calls") })
@@ -100,7 +100,7 @@ class TeacherRunnerTest {
     }
 
     private class GatedExtractionClient(private val gate: CompletableDeferred<Unit>) : ModelClient {
-        override suspend fun complete(system: String, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+        override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
             if (tools.any { it.name == TeacherTools.RECORD_PROPOSITION }) {
                 gate.await()
                 return ModelReply("", listOf(ToolCall("r1", TeacherTools.RECORD_PROPOSITION, buildJsonObject { put("statement", "Fact") })))
@@ -120,8 +120,11 @@ class TeacherRunnerTest {
         assertTrue(graph.graph.value.propositions.isEmpty())
 
         runner.start("a") { it.withLearnerMessage("Late answer", 2L) }
+        // Input is saved on Dispatchers.IO before the second turn waits on the extraction lock.
+        sessions.sessions.first { list -> list.any { it.id == "a" && it.messages.any { m -> m is LhMessage.User && m.text == "Late answer" } } }
         gate.complete(Unit)
         runner.awaitIdle("a")
+        graph.graph.first { it.propositions.isNotEmpty() }
 
         val session = sessions.get("a")!!
         assertTrue(session.messages.any { it is LhMessage.User && it.text == "Late answer" })

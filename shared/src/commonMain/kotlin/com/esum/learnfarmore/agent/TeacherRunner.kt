@@ -26,7 +26,13 @@ class TeacherRunner(
     private val clock: () -> Long,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
-    data class RunState(val running: Boolean = false, val error: String? = null, val missingKey: Boolean = false)
+    data class RunState(
+        val running: Boolean = false,
+        val error: String? = null,
+        val missingKey: Boolean = false,
+        /** Identifies which start() owns this state so a finishing extraction cannot clobber a newer turn. */
+        val turnId: Long = 0,
+    )
 
     private val _states = MutableStateFlow<Map<String, RunState>>(emptyMap())
     val states: StateFlow<Map<String, RunState>> = _states.asStateFlow()
@@ -37,25 +43,41 @@ class TeacherRunner(
     /** Applies [input] to the stored session, then lets the teacher respond. Ignored while a turn is running. */
     fun start(sessionId: String, input: ((Session) -> Session)? = null) {
         var started = false
+        var turnId = 0L
         _states.update { current ->
             started = current[sessionId]?.running != true
-            if (started) current + (sessionId to RunState(running = true)) else current
+            if (started) {
+                turnId = (current[sessionId]?.turnId ?: 0L) + 1L
+                current + (sessionId to RunState(running = true, turnId = turnId))
+            } else {
+                current
+            }
         }
         if (!started) return
         scope.launch {
-            var result = RunState()
+            var result = RunState(turnId = turnId)
             try {
                 if (input != null) sessions.get(sessionId)?.let { sessions.save(input(it)) }
                 result = turnLock.withLock {
-                    teach(sessionId) { _states.update { it + (sessionId to RunState()) } }
-                }
+                    teach(sessionId) {
+                        _states.update { current ->
+                            if (current[sessionId]?.turnId == turnId) {
+                                current + (sessionId to RunState(turnId = turnId))
+                            } else {
+                                current
+                            }
+                        }
+                    }
+                }.copy(turnId = turnId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val friendly = friendlyError(e)
-                result = RunState(error = friendly.message, missingKey = friendly.missingKey)
+                result = RunState(error = friendly.message, missingKey = friendly.missingKey, turnId = turnId)
             } finally {
-                _states.update { it + (sessionId to result) }
+                _states.update { current ->
+                    if (current[sessionId]?.turnId == turnId) current + (sessionId to result) else current
+                }
             }
         }
     }
@@ -69,9 +91,11 @@ class TeacherRunner(
             return RunState(error = "Add your API key in Settings to start teaching.", missingKey = true)
         }
         val client = clientFor(provider, apiKey)
-        val turn = TeachingAgent(client, clock, maxProbes = provider.probeLimit).run(TeachingState(session, graph.graph.value)) { update ->
-            sessions.save(update.session)
-        }
+        val labels = sessions.sessions.value.associate { it.id to it.goal }
+        val turn = TeachingAgent(client, clock, maxProbes = provider.probeLimit)
+            .run(TeachingState(session, graph.graph.value, labels)) { update ->
+                sessions.save(update.session)
+            }
         onTeacherDone()
         if (turn.session.needsExtraction()) {
             val extracted = GraphExtractor(client, clock).extract(turn.session, turn.graph)

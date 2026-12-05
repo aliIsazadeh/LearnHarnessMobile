@@ -22,6 +22,8 @@ object TeacherTools {
     const val RECORD_PROPOSITION = "record_proposition"
     const val GIVE_HINT = "give_hint"
     const val RECORD_PRACTICE_RESULT = "record_practice_result"
+    const val LIST_SESSIONS = "list_sessions"
+    const val LIST_PROPOSITIONS = "list_propositions"
 
     val specs: List<ToolSpec> = listOf(
         ToolSpec(
@@ -90,8 +92,25 @@ object TeacherTools {
         ),
     )
 
-    /** Tools for the probing phase: questions only, no plan. */
-    val proberSpecs: List<ToolSpec> = listOf(specs.first(), probeDoneSpec)
+    val listSessionsSpec = ToolSpec(
+        name = LIST_SESSIONS,
+        description = "List sessions that contributed propositions to the learner's knowledge graph, most recent first. " +
+            "Call this before probing strands that may already be covered. Use each id with list_propositions.",
+        parameters = objectSchema(required = emptyList()),
+    )
+
+    val listPropositionsSpec = ToolSpec(
+        name = LIST_PROPOSITIONS,
+        description = "List propositions born in one knowledge-graph session (id and statement). " +
+            "Pass a session id exactly as list_sessions reported it.",
+        parameters = objectSchema(
+            required = listOf("session_id"),
+            "session_id" to stringSchema("Session id from list_sessions."),
+        ),
+    )
+
+    /** Tools for the probing phase: questions, handoff, and on-demand graph reads. */
+    val proberSpecs: List<ToolSpec> = listOf(specs.first(), probeDoneSpec, listSessionsSpec, listPropositionsSpec)
 
     val giveHintSpec = ToolSpec(
         name = GIVE_HINT,
@@ -112,8 +131,14 @@ object TeacherTools {
         ),
     )
 
-    /** Tools for practice sessions: problems, hints, and outcomes. */
-    val practiceSpecs: List<ToolSpec> = listOf(specs.first(), giveHintSpec, recordPracticeResultSpec)
+    /** Tools for practice sessions: problems, hints, outcomes, and on-demand graph reads. */
+    val practiceSpecs: List<ToolSpec> = listOf(
+        specs.first(),
+        giveHintSpec,
+        recordPracticeResultSpec,
+        listSessionsSpec,
+        listPropositionsSpec,
+    )
 
     /** Used only by [GraphExtractor]; the teacher does not record propositions during a lesson. */
     val recordPropositionSpec = ToolSpec(
