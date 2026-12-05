@@ -2,7 +2,7 @@
 
 A Kotlin Multiplatform app for Android and iOS that uses an AI tutor to move you from what you already understand to a goal you choose. Teaching happens one reasoning step at a time. What you come to hold is kept in a local knowledge graph.
 
-This is an independent reimplementation of the teaching ideas behind [learnharness](https://github.com/amosblomqvist/learnharness). It shares no source with that project.
+This app is inspired by the desktop harness [learnharness](https://github.com/amosblomqvist/learnharness). It is an independent reimplementation of those teaching ideas and shares no source with that project. What we took, and what we do not have yet (context compaction and cache controls), is in [docs/inspiration.md](docs/inspiration.md).
 
 ## What it does
 

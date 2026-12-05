@@ -41,6 +41,11 @@ object TeacherTools {
                     "Exactly four plausible answer choices, each a full answer, with one correct. Do not include " +
                         "\"I don't know\" or any \"not sure\" choice; the app adds that itself. Omit for a free-text answer.",
                 ),
+                "correct_option" to stringSchema(
+                    "Required whenever options is given: the exact text of the one correct choice, copied from options. " +
+                        "The app grades the pick with it, shows the learner the verdict and the right answer at once, and " +
+                        "returns \"correct\": true or false in the answer. Do not repeat the verdict at length in your next message.",
+                ),
             ),
         ),
         ToolSpec(
@@ -190,14 +195,23 @@ data class Question(
     val prompt: String,
     val purpose: QuestionPurpose,
     val options: List<String>,
+    /** One of [options], set only when the model named it; null for free-text questions. */
+    val correctOption: String? = null,
 )
+
+/** True or false for a graded multiple-choice answer; null when the question has no graded answer. */
+fun Question.isCorrect(answer: String): Boolean? =
+    correctOption?.let { it.trim().lowercase() == answer.trim().lowercase() }
 
 /** Null when the call isn't a well-formed question. */
 fun ToolCall.toQuestion(): Question? {
     if (name != TeacherTools.ASK_QUESTION) return null
     val prompt = arguments.string("prompt")?.takeIf { it.isNotBlank() } ?: return null
     val purpose = QuestionPurpose.entries.firstOrNull { it.wireName == arguments.string("purpose") } ?: QuestionPurpose.CHECK
-    return Question(id, prompt.trim(), purpose, arguments.strings("options").filter { it.isNotBlank() })
+    val options = arguments.strings("options").filter { it.isNotBlank() }
+    val named = arguments.string("correct_option")?.trim()
+    val correct = named?.let { wanted -> options.firstOrNull { it.trim().equals(wanted, ignoreCase = true) } }
+    return Question(id, prompt.trim(), purpose, options, correct)
 }
 
 internal fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull

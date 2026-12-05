@@ -85,7 +85,7 @@ fun HomeScreen(
     val graph by container.graph.graph.collectAsState()
     val settings by container.settings.settings.collectAsState()
     val hasKey by produceState<Boolean?>(null, settings) {
-        value = !container.settings.apiKey(settings.provider).isNullOrBlank()
+        value = !container.settings.activeApiKey().isNullOrBlank()
     }
     val needsSetup = hasKey == false && settings.requiresApiKey()
     val canPractice = graph.propositions.isNotEmpty()

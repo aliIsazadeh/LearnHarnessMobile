@@ -78,6 +78,8 @@ class TeachingAgent(
                         results += LhMessage.ToolResult(call.id, "In practice, ask_question must use purpose practice.", isError = true)
                     !practice && question.purpose == QuestionPurpose.PRACTICE ->
                         results += LhMessage.ToolResult(call.id, "purpose practice is only for practice sessions.", isError = true)
+                    question.options.isNotEmpty() && question.correctOption == null ->
+                        results += LhMessage.ToolResult(call.id, "Not shown. A multiple-choice question needs correct_option: the exact text of the one correct option, copied from options.", isError = true)
                     question.purpose == QuestionPurpose.PROBE && maxProbes != null && probes >= maxProbes ->
                         results += LhMessage.ToolResult(call.id, "Probing is finished. Call probe_done now with your summary.", isError = true)
                     practice && state.session.practiceTargets.any { target ->

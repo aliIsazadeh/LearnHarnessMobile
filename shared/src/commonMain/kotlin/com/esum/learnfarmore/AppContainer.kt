@@ -15,6 +15,7 @@ import com.esum.learnfarmore.sync.GitHubSync
 import com.esum.learnfarmore.sync.SyncRepository
 import com.esum.learnfarmore.sync.SyncService
 import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,7 +24,11 @@ import kotlinx.serialization.json.Json
 import kotlin.time.Clock
 
 /** App-wide dependencies; create once per process. */
-class AppContainer(dataDirectory: String, secretStore: SecretStore) {
+class AppContainer(
+    dataDirectory: String,
+    secretStore: SecretStore,
+    private val http: HttpClient = defaultHttpClient(),
+) {
 
     val json = Json {
         ignoreUnknownKeys = true
@@ -35,14 +40,6 @@ class AppContainer(dataDirectory: String, secretStore: SecretStore) {
     val sessions = SessionRepository(store)
     val graph = GraphRepository(store)
     val settings = SettingsRepository(store, secretStore)
-
-    private val http = HttpClient {
-        install(HttpTimeout) {
-            connectTimeoutMillis = 30_000
-            requestTimeoutMillis = 180_000
-            socketTimeoutMillis = 180_000
-        }
-    }
 
     val github = GitHubSync(http, json)
     val sync = SyncRepository(store, secretStore)
@@ -69,4 +66,18 @@ class AppContainer(dataDirectory: String, secretStore: SecretStore) {
     }
 
     val teacher = TeacherRunner(sessions, graph, settings, ::modelClient, clock)
+
+    companion object {
+        fun HttpClientConfig<*>.installDefaultTimeouts() {
+            install(HttpTimeout) {
+                connectTimeoutMillis = 30_000
+                requestTimeoutMillis = 180_000
+                socketTimeoutMillis = 180_000
+            }
+        }
+
+        fun defaultHttpClient(): HttpClient = HttpClient {
+            installDefaultTimeouts()
+        }
+    }
 }

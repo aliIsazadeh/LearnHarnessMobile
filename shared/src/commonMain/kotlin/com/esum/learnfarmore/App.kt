@@ -57,7 +57,7 @@ fun App(container: AppContainer) {
                 val settings = container.settings.settings.value
                 onboarding = shouldShowOnboarding(
                     requiresApiKey = settings.requiresApiKey(),
-                    hasStoredKey = !container.settings.apiKey(settings.provider).isNullOrBlank(),
+                    hasStoredKey = !container.settings.activeApiKey().isNullOrBlank(),
                     sessionCount = container.sessions.sessions.value.size,
                 )
                 ready = true

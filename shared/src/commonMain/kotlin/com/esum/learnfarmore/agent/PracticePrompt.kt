@@ -35,6 +35,7 @@ How to practice
 3. When you know whether they recalled the idea, call record_practice_result with the proposition_id and passed or failed, then move on or finish.
 4. Cover the listed targets. Stop when each has a result or the learner is stuck after a hint and a second try.
 5. There is no full knowledge graph in this prompt. Use list_sessions and list_propositions when you need more of the map than the listed targets.
+6. The next problem on an idea is one notch harder after a confident correct answer with no hint, and one notch easier after a miss, a guess, an unsure answer, or a hint.
 """
 
     private const val STYLE = """

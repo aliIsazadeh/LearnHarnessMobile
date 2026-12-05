@@ -98,10 +98,13 @@ fun newPracticeSession(id: String, targetIds: List<String>, graph: KnowledgeGrap
     )
 }
 
-fun Session.withAnswer(question: Question, answer: LearnerAnswer, json: Json, now: Long): Session = copy(
-    messages = messages + LhMessage.ToolResult(question.callId, json.encodeToString(LearnerAnswer.serializer(), answer)),
-    updatedAt = now,
-)
+fun Session.withAnswer(question: Question, answer: LearnerAnswer, json: Json, now: Long): Session {
+    val graded = answer.copy(correct = question.isCorrect(answer.answer))
+    return copy(
+        messages = messages + LhMessage.ToolResult(question.callId, json.encodeToString(LearnerAnswer.serializer(), graded)),
+        updatedAt = now,
+    )
+}
 
 fun Session.withLearnerMessage(text: String, now: Long): Session = copy(
     messages = messages + LhMessage.User(text.trim()),
