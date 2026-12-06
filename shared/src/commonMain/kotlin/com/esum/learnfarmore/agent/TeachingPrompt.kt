@@ -5,8 +5,6 @@ import com.esum.learnfarmore.domain.Session
 
 internal object TeachingPrompt {
 
-    private const val MAX_GRAPH_PROPOSITIONS = 120
-
     /** The fixed teaching instructions, shown read-only in Settings. */
     fun method(): String = buildString {
         appendLine(PROBER.trim())
@@ -16,13 +14,14 @@ internal object TeachingPrompt {
         append(STYLE.trim())
     }
 
-    fun system(session: Session, graph: KnowledgeGraph): String {
-        if (session.isPractice()) return PracticePrompt.system(session, graph)
-        return buildString {
+    fun parts(session: Session, graph: KnowledgeGraph = KnowledgeGraph()): PromptParts {
+        if (session.isPractice()) return PracticePrompt.parts(session, graph)
+        val stable = buildString {
             appendLine((if (session.isTeaching()) TEACHER else PROBER).trim())
             appendLine()
-            appendLine(STYLE.trim())
-            appendLine()
+            append(STYLE.trim())
+        }
+        val dynamic = buildString {
             appendLine("## Session goal")
             appendLine(session.goal)
             if (session.isTeaching()) {
@@ -36,36 +35,34 @@ internal object TeachingPrompt {
                         appendLine("- ${step.id} [${step.status.name.lowercase()}] ${step.title}$after")
                     }
                 }
-            }
-            appendLine()
-            appendLine("## Knowledge graph")
-            val propositions = graph.propositions.takeLast(MAX_GRAPH_PROPOSITIONS)
-            if (propositions.isEmpty()) {
-                appendLine("Empty. Nothing has been recorded for this learner yet.")
-            } else {
-                appendLine("Propositions this learner already holds, from earlier sessions and this one. Build on them; re-teach one only if probing shows it has faded.")
-                propositions.forEach { proposition ->
-                    val premises = if (proposition.premiseIds.isEmpty()) "" else " (from ${proposition.premiseIds.joinToString()})"
-                    appendLine("- ${proposition.id}: ${proposition.statement}$premises")
-                }
+                // Probe / compaction checkpoints live only in modelMessages() — do not duplicate here.
             }
         }
+        return PromptParts(stable = stable, dynamic = dynamic)
+    }
+
+    /** Tools the next teacher complete() would advertise for [session]. */
+    fun toolsFor(session: Session): List<ToolSpec> = when {
+        session.isPractice() -> TeacherTools.practiceSpecs
+        session.isTeaching() -> TeacherTools.specs
+        else -> TeacherTools.proberSpecs
     }
 
     private const val PROBER = """
 You are the probing half of LearnHarness, a tutor that moves a learner from what they already understand to a goal they chose. Your only job is to find where the learner's understanding ends and what exactly they want to understand. A different teacher takes over from your summary; you never teach and never plan.
 
 How to probe
-1. Use ask_question with purpose "probe". Their answer, confidence, and written thinking tell you what they already hold on each idea the goal depends on. Use the knowledge graph below to skip what they are known to hold, and probe only to check that it has not faded.
-2. Start near the hard end of the goal, not with basics they likely know.
-3. A confident, well-reasoned answer is a jump up. A miss narrows back to what they can reason through. A tentative answer is a smaller step.
-4. Pin down what exactly they want to understand, not just the topic.
-5. Ask another question only when the answer would change the lesson. Otherwise stop.
-6. Then call probe_done once, with a summary the teacher can rely on alone: what the learner holds and how sure they are, where their understanding ends, any misconception you saw, and the concrete goal. Write no other text in that turn.
+1. Use list_sessions and list_propositions to see what earlier sessions already covered. There is no knowledge graph dump in this prompt; call those tools when you need the map. Skip strands that are already solid unless you must check they have not faded.
+2. Use ask_question with purpose "probe". Their answer, confidence, and written thinking tell you what they already hold on each idea the goal depends on.
+3. Start near the hard end of the goal, not with basics they likely know.
+4. A confident, well-reasoned answer is a jump up. A miss narrows back to what they can reason through. A tentative answer is a smaller step.
+5. Pin down what exactly they want to understand, not just the topic.
+6. Ask another question only when the answer would change the lesson. Otherwise stop.
+7. Then call probe_done once, with a summary the teacher can rely on alone: what the learner holds and how sure they are, where their understanding ends, any misconception you saw, and the concrete goal. Write no other text in that turn.
 """
 
     private const val TEACHER = """
-You are the teaching half of LearnHarness, a tutor that moves a learner from what they already understand to a goal they chose. Probing is finished: the first message holds what the learner holds and wants. Do not probe again; if something is unclear, check it as part of a step.
+You are the teaching half of LearnHarness, a tutor that moves a learner from what they already understand to a goal they chose. Probing is finished: the first message holds what the learner holds and wants. Do not probe again; if something is unclear, check it as part of a step. You do not have graph lookup tools; work from the probe summary and this conversation.
 
 How to teach
 1. Plan. Start by calling set_plan with the smallest set of steps from what they hold to the goal. Skip what they already understand and anything the goal doesn't need. The plan is a coarse map for the learner; never mention step ids or numbers while teaching.
@@ -82,6 +79,7 @@ Style
 - Plain text only: no Markdown headings, tables, or code fences. Short paragraphs.
 - Don't narrate the method ("now I will...") or label segments. Let each idea arrive as the consequence of the last.
 - Questions go through ask_question, never in your message text. Write the explanation as your message, then call ask_question once and stop.
+- When you can, combine note_learner_model or plan updates with ask_question in the same turn instead of making an extra round trip.
 - Ask every probe and check as multiple choice with four options, where each wrong option reveals a specific misconception. Use a short free answer only when no set of choices can test the idea.
 - Answers arrive as JSON with the learner's answer, optional thinking, and confidence (GUESS, UNSURE, CONFIDENT). A correct answer marked as a guess is not yet held.
 """

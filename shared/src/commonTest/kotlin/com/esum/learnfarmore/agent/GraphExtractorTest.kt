@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
 class GraphExtractorTest {
 
     private class FixedClient(private val reply: ModelReply) : ModelClient {
-        override suspend fun complete(system: String, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply = reply
+        override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply = reply
     }
 
     private fun record(id: String, statement: String, premises: List<String> = emptyList(), evidence: List<String> = emptyList()) =

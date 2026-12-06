@@ -19,7 +19,7 @@ class PracticeAgentTest {
 
     private class ScriptedClient(vararg replies: ModelReply) : ModelClient {
         private val queue = ArrayDeque(replies.toList())
-        override suspend fun complete(system: String, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply =
+        override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply =
             queue.removeFirst()
     }
 

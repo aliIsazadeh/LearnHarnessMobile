@@ -31,11 +31,11 @@ class AnthropicClient(
 
     private val endpoint = baseUrl.ifBlank { DEFAULT_BASE_URL }.trimEnd('/') + "/v1/messages"
 
-    override suspend fun complete(system: String, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+    override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
         val response = http.post(endpoint) {
             header("x-api-key", apiKey)
             header("anthropic-version", API_VERSION)
-            setBody(TextContent(buildRequest(model, system, messages, tools).toString(), ContentType.Application.Json))
+            setBody(TextContent(buildRequest(model, prompt, messages, tools).toString(), ContentType.Application.Json))
         }
         val body = response.bodyAsText()
         if (!response.status.isSuccess()) throw ModelException(providerErrorMessage(json, response.status, body), response.status.value)
@@ -47,22 +47,40 @@ class AnthropicClient(
         const val API_VERSION = "2023-06-01"
         const val MAX_TOKENS = 4096
 
-        fun buildRequest(model: String, system: String, messages: List<LhMessage>, tools: List<ToolSpec>): JsonObject =
+        private val ephemeralCache = buildJsonObject { put("type", "ephemeral") }
+
+        fun buildRequest(model: String, prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): JsonObject =
             buildJsonObject {
                 put("model", model)
                 put("max_tokens", MAX_TOKENS)
-                put("system", system)
+                put("system", systemBlocks(prompt))
                 put("messages", messagesJson(messages))
                 putJsonArray("tools") {
-                    tools.forEach { tool ->
+                    tools.forEachIndexed { index, tool ->
                         addJsonObject {
                             put("name", tool.name)
                             put("description", tool.description)
                             put("input_schema", tool.parameters)
+                            if (index == tools.lastIndex) put("cache_control", ephemeralCache)
                         }
                     }
                 }
             }
+
+        /** Stable block carries cache_control; dynamic follows so plan/goal changes do not bust the doctrine cache. */
+        fun systemBlocks(prompt: PromptParts): JsonArray = buildJsonArray {
+            addJsonObject {
+                put("type", "text")
+                put("text", prompt.stable)
+                put("cache_control", ephemeralCache)
+            }
+            if (prompt.dynamic.isNotBlank()) {
+                addJsonObject {
+                    put("type", "text")
+                    put("text", prompt.dynamic)
+                }
+            }
+        }
 
         /** Tool results and learner text travel in the same user turn, as the API requires. */
         fun messagesJson(messages: List<LhMessage>): JsonArray {
@@ -118,7 +136,18 @@ class AnthropicClient(
             val calls = response.content.filter { it.type == "tool_use" && it.id != null && it.name != null }.map {
                 ToolCall(id = it.id!!, name = it.name!!, arguments = it.input ?: JsonObject(emptyMap()))
             }
-            return ModelReply(text, calls)
+            return ModelReply(
+                text,
+                calls,
+                usage = response.usage?.let {
+                    TokenUsage(
+                        input = it.inputTokens,
+                        output = it.outputTokens,
+                        cacheRead = it.cacheReadInputTokens,
+                        cacheWrite = it.cacheCreationInputTokens,
+                    )
+                },
+            )
         }
     }
 }
@@ -127,6 +156,7 @@ class AnthropicClient(
 private data class MessagesResponse(
     val content: List<ContentBlock> = emptyList(),
     @SerialName("stop_reason") val stopReason: String? = null,
+    val usage: AnthropicUsageDto? = null,
 )
 
 @Serializable
@@ -136,4 +166,12 @@ private data class ContentBlock(
     val id: String? = null,
     val name: String? = null,
     val input: JsonObject? = null,
+)
+
+@Serializable
+private data class AnthropicUsageDto(
+    @SerialName("input_tokens") val inputTokens: Int? = null,
+    @SerialName("output_tokens") val outputTokens: Int? = null,
+    @SerialName("cache_read_input_tokens") val cacheReadInputTokens: Int? = null,
+    @SerialName("cache_creation_input_tokens") val cacheCreationInputTokens: Int? = null,
 )

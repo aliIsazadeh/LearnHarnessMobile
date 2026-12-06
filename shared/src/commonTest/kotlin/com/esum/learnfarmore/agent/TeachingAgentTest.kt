@@ -4,6 +4,7 @@ import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.KnowledgeGraph
 import com.esum.learnfarmore.domain.LearnerAnswer
 import com.esum.learnfarmore.domain.LhMessage
+import com.esum.learnfarmore.domain.Proposition
 import com.esum.learnfarmore.domain.SessionPhase
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
@@ -18,6 +19,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -33,9 +35,11 @@ class TeachingAgentTest {
     private class ScriptedClient(vararg replies: ModelReply) : ModelClient {
         private val queue = ArrayDeque(replies.toList())
         val requests = mutableListOf<List<LhMessage>>()
+        val toolSets = mutableListOf<List<String>>()
 
-        override suspend fun complete(system: String, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+        override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
             requests += messages
+            toolSets += tools.map { it.name }
             return queue.removeFirst()
         }
     }
@@ -276,5 +280,43 @@ class TeachingAgentTest {
 
         assertEquals(2, client.requests.size)
         assertEquals(SessionStatus.NeedsTeacher, result.session.status())
+    }
+
+    @Test
+    fun proberGraphLookupContinuesThenQuestionStops() = runTest {
+        val graph = KnowledgeGraph(
+            listOf(Proposition("p1", "Light is a wave", sessionId = "prior", createdAt = 1)),
+        )
+        val state = start.copy(graph = graph, sessionLabels = mapOf("prior" to "Earlier light"))
+        val list = call("g1", TeacherTools.LIST_SESSIONS) {}
+        val ask = question("q1", "What is light?")
+        val client = ScriptedClient(
+            ModelReply("", listOf(list)),
+            ModelReply("Let's check.", listOf(ask)),
+        )
+
+        val result = agent(client).run(state) {}
+
+        assertTrue(TeacherTools.LIST_SESSIONS in client.toolSets.first())
+        assertFalse(TeacherTools.LIST_SESSIONS in TeacherTools.specs.map { it.name })
+        val listed = result.session.messages.filterIsInstance<LhMessage.ToolResult>().first { it.callId == "g1" }
+        assertTrue(listed.content.contains("Earlier light"))
+        assertFalse(listed.isError)
+        assertIs<SessionStatus.AwaitingAnswer>(result.session.status())
+        assertEquals(2, client.requests.size)
+    }
+
+    @Test
+    fun teacherRefusesGraphLookupTools() = runTest {
+        val client = ScriptedClient(
+            ModelReply("", listOf(call("g1", TeacherTools.LIST_SESSIONS) {})),
+            ModelReply("Go on.", emptyList()),
+        )
+
+        val result = agent(client).run(teachingStart) {}
+
+        val refused = result.session.messages.filterIsInstance<LhMessage.ToolResult>().first { it.callId == "g1" }
+        assertTrue(refused.isError)
+        assertTrue(refused.content.contains("not available"))
     }
 }
