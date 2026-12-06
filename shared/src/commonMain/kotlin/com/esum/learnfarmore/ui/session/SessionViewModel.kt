@@ -12,6 +12,7 @@ import com.esum.learnfarmore.agent.pendingQuestion
 import com.esum.learnfarmore.agent.practiceTargets
 import com.esum.learnfarmore.agent.shakyPropositionIds
 import com.esum.learnfarmore.agent.status
+import com.esum.learnfarmore.agent.teacherShouldRun
 import com.esum.learnfarmore.agent.withAnswer
 import com.esum.learnfarmore.agent.withDebriefAcknowledged
 import com.esum.learnfarmore.agent.withLearnerMessage
@@ -116,10 +117,12 @@ class SessionViewModel(
     )
 
     init {
-        val session = initialSession
-        if (session != null && session.messages.size == 1 && session.status() == SessionStatus.NeedsTeacher) {
-            teacher.start(sessionId)
-        }
+        resumeIfNeeded()
+    }
+
+    /** Continues on its own when the teacher owes the next move (API failure, app restart), so no Continue tap is needed. */
+    fun resumeIfNeeded() {
+        if (container.sessions.get(sessionId)?.teacherShouldRun() == true) teacher.start(sessionId)
     }
 
     fun setDisplayMode(mode: SessionDisplayMode) {

@@ -18,6 +18,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -92,6 +93,29 @@ class LessonStateTest {
         val acked = closed.withDebriefAcknowledged(debriefStage.run, 30L)
         assertIs<LessonStage.Roadmap>(acked.lessonStage())
         assertEquals("s2", acked.currentStep()?.id)
+    }
+
+    @Test
+    fun teacherShouldRunOnlyWhenTheTeacherOwesTheNextMove() {
+        val probing = newSession("s1", "Ice floats", 0L)
+        assertTrue(probing.teacherShouldRun())
+
+        val asked = probing.copy(messages = probing.messages + LhMessage.Assistant("", listOf(checkCall("q1"))))
+        assertFalse(asked.teacherShouldRun())
+        val free = probing.copy(messages = probing.messages + LhMessage.Assistant("Go on.", emptyList()))
+        assertFalse(free.teacherShouldRun())
+
+        val planning = probing.copy(phase = SessionPhase.TEACHING, probeSummary = "Knows molecules")
+        assertTrue(planning.teacherShouldRun())
+
+        // Roadmap waits for Continue even though the last message is not an assistant reply.
+        val planned = planning.copy(plan = listOf(PlanStep("s1", "Polarity")))
+        assertFalse(planned.teacherShouldRun())
+
+        val inStep = planned.withStepRunStarted(planned.plan.first(), 10L)
+        assertTrue(inStep.teacherShouldRun())
+
+        assertTrue(newPracticeSession("p1", emptyList(), com.esum.learnfarmore.domain.KnowledgeGraph(), 0L).teacherShouldRun())
     }
 
     @Test

@@ -80,6 +80,16 @@ fun Session.lessonStage(): LessonStage {
     return LessonStage.Roadmap
 }
 
+/** Roadmap, debrief and completion wait for the learner; every other stage is the teacher's move. */
+fun LessonStage.stopsTeacher(): Boolean = when (this) {
+    LessonStage.Roadmap, is LessonStage.Debrief, LessonStage.Complete -> true
+    LessonStage.Probing, LessonStage.Planning, is LessonStage.InStep -> false
+}
+
+/** True when the teacher owes the next move, e.g. after an API failure or an app restart left the session mid-turn. */
+fun Session.teacherShouldRun(): Boolean =
+    status() == SessionStatus.NeedsTeacher && (isPractice() || !lessonStage().stopsTeacher())
+
 fun Session.openStepRun(): StepRun? = stepRuns.lastOrNull { it.toMessage == null }
 
 fun Session.unacknowledgedStepRun(): StepRun? = stepRuns.lastOrNull { it.toMessage != null && !it.acknowledged }

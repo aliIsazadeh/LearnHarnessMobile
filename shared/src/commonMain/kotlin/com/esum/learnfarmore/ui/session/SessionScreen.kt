@@ -67,6 +67,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.esum.learnfarmore.AppContainer
 import com.esum.learnfarmore.agent.LessonStage
@@ -113,6 +115,7 @@ fun SessionScreen(
     onOpenSession: (String) -> Unit = {},
 ) {
     val viewModel = viewModel(key = sessionId) { SessionViewModel(sessionId, container) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.resumeIfNeeded() }
     val state by viewModel.state.collectAsState()
     val graph by container.graph.graph.collectAsState()
     val session = state.session

@@ -205,11 +205,6 @@ class TeachingAgent(
         return TeachingState(session, state.graph, state.sessionLabels)
     }
 
-    private fun LessonStage.stopsTeacher(): Boolean = when (this) {
-        LessonStage.Roadmap, is LessonStage.Debrief, LessonStage.Complete -> true
-        LessonStage.Probing, LessonStage.Planning, is LessonStage.InStep -> false
-    }
-
     companion object {
         const val DEFAULT_MAX_STEP_QUESTIONS = 6
     }
