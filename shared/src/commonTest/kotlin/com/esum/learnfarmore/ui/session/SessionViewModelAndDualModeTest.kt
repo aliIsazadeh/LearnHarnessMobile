@@ -1,8 +1,10 @@
 package com.esum.learnfarmore.ui.session
 
 import com.esum.learnfarmore.AppContainer
+import com.esum.learnfarmore.agent.LessonStage
 import com.esum.learnfarmore.agent.QuestionPurpose
 import com.esum.learnfarmore.agent.TeacherTools
+import com.esum.learnfarmore.agent.lessonStage
 import com.esum.learnfarmore.agent.newSession
 import com.esum.learnfarmore.agent.pendingQuestion
 import com.esum.learnfarmore.data.SecretStore
@@ -11,10 +13,13 @@ import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.LearnerAnswer
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.PlanStep
+import com.esum.learnfarmore.domain.SessionPhase
+import com.esum.learnfarmore.domain.StepRun
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -29,6 +34,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
@@ -205,5 +211,41 @@ class SessionViewModelAndDualModeTest {
         assertTrue(items.any { it is TranscriptItem.Teacher })
         assertTrue(items.any { it is TranscriptItem.Recorded })
         assertTrue(items.any { it is TranscriptItem.Asked })
+    }
+
+    @Test
+    fun roadmapAndDebriefViewModelNavigationState() = runTest {
+        val run = StepRun(
+            stepId = "s1",
+            attempt = 1,
+            fromMessage = 1,
+            toMessage = 2,
+            startedAt = 1L,
+            completedAt = 2L,
+            acknowledged = false,
+        )
+        val session = newSession("s1", "Goal", 0L).copy(
+            phase = SessionPhase.TEACHING,
+            plan = listOf(PlanStep("s1", "Step 1", status = StepStatus.DONE)),
+            stepRuns = listOf(run),
+        )
+        container.sessions.save(session)
+
+        val vm = SessionViewModel("s1", container)
+        assertIs<LessonStage.Debrief>(vm.state.value.session?.lessonStage())
+
+        vm.exitLessonToRoadmap()
+        assertTrue(vm.state.value.viewingRoadmap)
+
+        vm.setForceClassicChat(true)
+        assertTrue(vm.state.value.forceClassicChat)
+        assertFalse(vm.state.value.viewingRoadmap)
+
+        vm.acknowledgeDebrief(run)
+        val updated = vm.state.first { it.session?.stepRuns?.singleOrNull()?.acknowledged == true }
+        assertFalse(updated.forceClassicChat)
+        val savedSession = updated.session ?: error("Expected session to stay present")
+        assertTrue(savedSession.stepRuns.single().acknowledged)
+        assertIs<LessonStage.Complete>(savedSession.lessonStage())
     }
 }

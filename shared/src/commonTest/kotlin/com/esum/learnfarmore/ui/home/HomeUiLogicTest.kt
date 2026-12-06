@@ -42,7 +42,7 @@ class HomeUiLogicTest {
                 PlanStep("3", "Step 3", emptyList(), StepStatus.PENDING)
             )
         )
-        assertEquals("1 of 3 steps done", progressLabel(session))
+        assertEquals("Step 2 of 3", progressLabel(session))
         assertEquals(1f / 3f, sessionProgressFraction(session))
         assertEquals("In Progress", sessionStatusLabel(session))
     }

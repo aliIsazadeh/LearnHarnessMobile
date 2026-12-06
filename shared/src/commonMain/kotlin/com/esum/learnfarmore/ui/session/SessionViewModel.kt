@@ -6,14 +6,23 @@ import com.esum.learnfarmore.AppContainer
 import com.esum.learnfarmore.agent.Question
 import com.esum.learnfarmore.agent.SessionStatus
 import com.esum.learnfarmore.agent.TeacherRunner.RunState
+import com.esum.learnfarmore.agent.newPracticeSession
+import com.esum.learnfarmore.agent.openStepRun
 import com.esum.learnfarmore.agent.pendingQuestion
+import com.esum.learnfarmore.agent.practiceTargets
+import com.esum.learnfarmore.agent.shakyPropositionIds
 import com.esum.learnfarmore.agent.status
 import com.esum.learnfarmore.agent.withAnswer
+import com.esum.learnfarmore.agent.withDebriefAcknowledged
 import com.esum.learnfarmore.agent.withLearnerMessage
+import com.esum.learnfarmore.agent.withStepRetried
+import com.esum.learnfarmore.agent.withStepRunStarted
 import com.esum.learnfarmore.data.SessionDisplayMode
 import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.LearnerAnswer
+import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.Session
+import com.esum.learnfarmore.domain.StepRun
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +30,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlin.uuid.Uuid
 
 class SessionViewModel(
     private val sessionId: String,
@@ -32,6 +43,10 @@ class SessionViewModel(
         val running: Boolean = false,
         val error: String? = null,
         val missingKey: Boolean = false,
+        val debriefing: Boolean = false,
+        val debriefError: String? = null,
+        val viewingRoadmap: Boolean = false,
+        val forceClassicChat: Boolean = false,
         val displayMode: SessionDisplayMode = SessionDisplayMode.CARDS,
         val draftQuestionId: String? = null,
         val draftAnswer: String = "",
@@ -43,6 +58,8 @@ class SessionViewModel(
 
     private data class DraftState(
         val displayMode: SessionDisplayMode,
+        val viewingRoadmap: Boolean = false,
+        val forceClassicChat: Boolean = false,
         val draftQuestionId: String? = null,
         val draftAnswer: String = "",
         val draftThinking: String = "",
@@ -73,6 +90,10 @@ class SessionViewModel(
             running = run.running,
             error = run.error,
             missingKey = run.missingKey,
+            debriefing = run.debriefing,
+            debriefError = run.debriefError,
+            viewingRoadmap = synced.viewingRoadmap,
+            forceClassicChat = synced.forceClassicChat,
             displayMode = synced.displayMode,
             draftQuestionId = synced.draftQuestionId,
             draftAnswer = synced.draftAnswer,
@@ -87,6 +108,8 @@ class SessionViewModel(
         UiState(
             session = initialSession,
             running = teacher.states.value[sessionId]?.running == true,
+            debriefing = teacher.states.value[sessionId]?.debriefing == true,
+            debriefError = teacher.states.value[sessionId]?.debriefError,
             displayMode = initialMode,
             draftQuestionId = initialSession?.pendingQuestion()?.callId,
         ),
@@ -101,6 +124,64 @@ class SessionViewModel(
 
     fun setDisplayMode(mode: SessionDisplayMode) {
         draftState.update { it.copy(displayMode = mode) }
+    }
+
+    fun startOrResumeStep(step: PlanStep) {
+        draftState.update { it.copy(viewingRoadmap = false, forceClassicChat = false) }
+        val current = state.value.session ?: return
+        val open = current.openStepRun()
+        if (open != null && open.stepId == step.id) {
+            if (current.status() == SessionStatus.NeedsTeacher) {
+                teacher.start(sessionId)
+            }
+        } else {
+            teacher.start(sessionId) { it.withStepRunStarted(step, container.clock()) }
+        }
+    }
+
+    fun retryStep(step: PlanStep) {
+        draftState.update { it.copy(viewingRoadmap = false, forceClassicChat = false) }
+        teacher.start(sessionId) { it.withStepRetried(step, container.clock()) }
+    }
+
+    fun acknowledgeDebrief(run: StepRun) {
+        draftState.update { it.copy(viewingRoadmap = false, forceClassicChat = false) }
+        teacher.updateSession(sessionId) { it.withDebriefAcknowledged(run, container.clock()) }
+    }
+
+    fun retryDebrief(run: StepRun) {
+        teacher.retryDebrief(sessionId, run)
+    }
+
+    fun exitLessonToRoadmap() {
+        draftState.update { it.copy(viewingRoadmap = true, forceClassicChat = false) }
+    }
+
+    fun setForceClassicChat(enabled: Boolean) {
+        draftState.update { it.copy(forceClassicChat = enabled, viewingRoadmap = false) }
+    }
+
+    fun startPracticeFromSession(onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            val graph = container.graph.graph.value
+            val allSessions = container.sessions.sessions.value
+            val shaky = shakyPropositionIds(allSessions)
+            val fromThisSession = graph.propositions.filter { it.sessionId == sessionId }.map { it.id }
+            val targets = when {
+                fromThisSession.any { it in shaky } -> fromThisSession.filter { it in shaky }.take(4)
+                fromThisSession.isNotEmpty() -> fromThisSession.take(4)
+                else -> graph.practiceTargets()
+            }
+            if (targets.isEmpty()) return@launch
+            val practice = newPracticeSession(
+                id = Uuid.random().toString(),
+                targetIds = targets,
+                graph = graph,
+                now = container.clock(),
+            )
+            container.sessions.save(practice)
+            onCreated(practice.id)
+        }
     }
 
     fun setDraftAnswer(questionId: String, value: String) {

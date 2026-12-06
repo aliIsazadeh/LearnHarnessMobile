@@ -20,6 +20,7 @@ object TeacherTools {
     const val SET_PLAN = "set_plan"
     const val SET_STEP_STATUS = "set_step_status"
     const val RECORD_PROPOSITION = "record_proposition"
+    const val RECORD_STEP_DEBRIEF = "record_step_debrief"
     const val GIVE_HINT = "give_hint"
     const val RECORD_PRACTICE_RESULT = "record_practice_result"
     const val LIST_SESSIONS = "list_sessions"
@@ -50,7 +51,8 @@ object TeacherTools {
         ),
         ToolSpec(
             name = SET_PLAN,
-            description = "Replace the lesson plan: the smallest set of steps from what the learner holds to the goal.",
+            description = "Replace the lesson plan with steps from what the learner holds to the goal. " +
+                "Match step count and branching to the goal's breadth; broad goals need a rich prerequisite DAG, not a short chain.",
             parameters = objectSchema(
                 required = listOf("steps"),
                 "steps" to arraySchema(
@@ -160,6 +162,23 @@ object TeacherTools {
                 stringSchema("Id shown in brackets after \"Teacher asked\", e.g. q3."),
                 "Ids of the questions whose answers show the learner holds this claim.",
             ),
+        ),
+    )
+
+    /** Used only by [StepDebriefer] after a step run closes. */
+    val recordStepDebriefSpec = ToolSpec(
+        name = RECORD_STEP_DEBRIEF,
+        description = "Record a short honest debrief for the step run that just ended.",
+        parameters = objectSchema(
+            required = listOf("summary", "knowledge"),
+            "summary" to stringSchema("Two plain sentences in second person summarizing how the step landed, without inventing percentages."),
+            "knowledge" to stringSchema(
+                "Coarse read of how solid this step is.",
+                enum = listOf("solid", "partial", "shaky"),
+            ),
+            "strengths" to arraySchema(stringSchema("One concrete thing the learner demonstrated."), "Up to 2 strengths."),
+            "gaps" to arraySchema(stringSchema("One concrete gap or hesitation to watch."), "Up to 2 gaps."),
+            "next_tip" to stringSchema("One short practical tip for the next step or a retry."),
         ),
     )
 

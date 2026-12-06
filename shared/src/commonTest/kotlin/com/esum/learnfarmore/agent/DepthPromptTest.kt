@@ -25,6 +25,17 @@ class DepthPromptTest {
         val text = TeachingPrompt.parts(session).combined()
         assertTrue(text.contains("Socratic"))
         assertTrue(text.contains("new case"))
+        assertTrue(text.contains("matches the goal's breadth"))
+        assertTrue(text.contains("rich map"))
+        assertTrue(!text.contains("smallest set of steps"))
+    }
+
+    @Test
+    fun probeKeepsBroadGoalsBroad() {
+        val session = newSession("s1", "Java core", 0)
+        val text = TeachingPrompt.parts(session).combined()
+        assertTrue(text.contains("keep that breadth"))
+        assertTrue(text.contains("do not shrink it"))
     }
 
     @Test

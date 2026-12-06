@@ -7,6 +7,8 @@ import com.esum.learnfarmore.domain.PracticeOutcome
 import com.esum.learnfarmore.domain.PracticeResult
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.SessionPhase
+import com.esum.learnfarmore.domain.StepCloseReason
+import com.esum.learnfarmore.domain.StepRun
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
 
@@ -19,20 +21,22 @@ data class TeachingState(
 
 /**
  * Runs the teacher until it needs the learner: a pending question, a reply without tool calls,
- * or [maxModelCalls] model calls in one turn. [onUpdate] receives every intermediate state so
- * callers can persist progress before the next model call.
+ * a roadmap/debrief gate, or [maxModelCalls] model calls in one turn. [onUpdate] receives every
+ * intermediate state so callers can persist progress before the next model call.
  */
 class TeachingAgent(
     private val client: ModelClient,
     private val clock: () -> Long,
     private val maxModelCalls: Int = 8,
     private val maxProbes: Int? = null,
+    private val maxStepQuestions: Int = DEFAULT_MAX_STEP_QUESTIONS,
 ) {
 
     suspend fun run(initial: TeachingState, onUpdate: suspend (TeachingState) -> Unit): TeachingState {
         var state = initial
         repeat(maxModelCalls) {
             if (state.session.status() != SessionStatus.NeedsTeacher) return state
+            if (!state.session.isPractice() && state.session.lessonStage().stopsTeacher()) return state
             val reply = client.complete(
                 prompt = TeachingPrompt.parts(state.session, state.graph),
                 messages = state.session.modelMessages(),
@@ -59,6 +63,10 @@ class TeachingAgent(
         var plan = state.session.plan
         val teaching = state.session.isTeaching()
         val practice = state.session.isPractice()
+        val openRun = if (!practice) state.session.openStepRun() else null
+        var closedRun: StepRun? = null
+        var closeReason: StepCloseReason? = null
+        var stepQuestions = if (openRun != null) state.session.questionsInRun(openRun) else 0
         var probeSummary: String? = null
         var practiceResults = state.session.practiceResults
         var questionPending = false
@@ -76,6 +84,15 @@ class TeachingAgent(
             val question = call.toQuestion()
             if (question != null) {
                 when {
+                    closedRun != null ->
+                        results += LhMessage.ToolResult(call.id, "Step finished. Stop.", isError = true)
+                    teaching && !practice && openRun == null && plan.isEmpty() ->
+                        results += LhMessage.ToolResult(call.id, "Call set_plan first before asking questions.", isError = true)
+                    openRun != null && stepQuestions >= maxStepQuestions -> {
+                        results += LhMessage.ToolResult(call.id, "Question limit reached for this step. Wrapping up.", isError = true)
+                        closedRun = openRun
+                        closeReason = StepCloseReason.QUESTION_CAP
+                    }
                     questionPending -> results += LhMessage.ToolResult(call.id, "Not shown. Ask one question at a time and wait for its answer.", isError = true)
                     practice && question.purpose != QuestionPurpose.PRACTICE ->
                         results += LhMessage.ToolResult(call.id, "In practice, ask_question must use purpose practice.", isError = true)
@@ -92,6 +109,7 @@ class TeachingAgent(
                     else -> {
                         questionPending = true
                         if (question.purpose == QuestionPurpose.PROBE) probes++
+                        if (openRun != null) stepQuestions++
                     }
                 }
                 return@forEach
@@ -107,8 +125,33 @@ class TeachingAgent(
                 TeacherTools.SET_PLAN, TeacherTools.SET_STEP_STATUS -> when {
                     practice -> Outcome.error("Practice sessions do not use a lesson plan.")
                     !teaching -> Outcome.error("Finish probing first: call probe_done with your summary.")
-                    call.name == TeacherTools.SET_PLAN -> setPlan(call, plan).also { plan = it.plan ?: plan }
-                    else -> setStepStatus(call, plan).also { plan = it.plan ?: plan }
+                    call.name == TeacherTools.SET_PLAN -> setPlan(call, plan).also { outcome ->
+                        if (!outcome.isError && outcome.plan != null) {
+                            plan = outcome.plan
+                            if (openRun != null && plan.none { it.id == openRun.stepId }) {
+                                closedRun = openRun
+                                closeReason = StepCloseReason.REPLANNED
+                            }
+                        }
+                    }
+                    else -> {
+                        val targetId = call.arguments.string("step_id")
+                        if (openRun != null && targetId != openRun.stepId) {
+                            Outcome.error("Only the current step ${openRun.stepId} may be updated right now.")
+                        } else {
+                            setStepStatus(call, plan).also { outcome ->
+                                if (!outcome.isError && outcome.plan != null) {
+                                    plan = outcome.plan
+                                    if (openRun != null &&
+                                        call.arguments.string("status").equals("done", ignoreCase = true)
+                                    ) {
+                                        closedRun = openRun
+                                        closeReason = StepCloseReason.TEACHER_DONE
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 TeacherTools.NOTE_LEARNER_MODEL ->
                     if (call.arguments.string("note").isNullOrBlank()) Outcome.error("A note needs text.") else Outcome("Noted.")
@@ -143,7 +186,7 @@ class TeachingAgent(
 
         val messages = state.session.messages + LhMessage.Assistant(reply.text, reply.toolCalls) + results
         val handoff = probeSummary
-        val session = state.session.copy(
+        var session = state.session.copy(
             messages = messages,
             plan = plan,
             updatedAt = clock(),
@@ -152,7 +195,23 @@ class TeachingAgent(
             teachingFrom = if (handoff != null) messages.size else state.session.teachingFrom,
             practiceResults = practiceResults,
         )
+        closedRun?.let { runToClose ->
+            session = session.withStepRunClosed(
+                run = runToClose,
+                now = clock(),
+                reason = closeReason ?: StepCloseReason.TEACHER_DONE,
+            )
+        }
         return TeachingState(session, state.graph, state.sessionLabels)
+    }
+
+    private fun LessonStage.stopsTeacher(): Boolean = when (this) {
+        LessonStage.Roadmap, is LessonStage.Debrief, LessonStage.Complete -> true
+        LessonStage.Probing, LessonStage.Planning, is LessonStage.InStep -> false
+    }
+
+    companion object {
+        const val DEFAULT_MAX_STEP_QUESTIONS = 6
     }
 
     private fun recordPractice(call: ToolCall, session: Session, graph: KnowledgeGraph): Outcome {

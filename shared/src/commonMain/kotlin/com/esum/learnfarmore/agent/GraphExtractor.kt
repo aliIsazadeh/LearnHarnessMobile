@@ -9,12 +9,13 @@ import com.esum.learnfarmore.domain.ToolCall
 /** Answered checks that must pass before the graph is extracted from the conversation. */
 const val CHECKS_PER_EXTRACTION = 3
 
-/** True when enough checks have passed, or the whole plan is done, since the last extraction. */
+/** True when enough checks have passed, a step run just closed, or the whole plan is done, since the last extraction. */
 fun Session.needsExtraction(): Boolean {
     val checks = checkAnswersSince(graphedThrough)
     if (checks == 0) return false
     val planDone = plan.isNotEmpty() && plan.all { it.status == StepStatus.DONE }
-    return checks >= CHECKS_PER_EXTRACTION || planDone
+    val stepClosedSinceGraph = stepRuns.any { it.toMessage != null && it.toMessage >= graphedThrough }
+    return checks >= CHECKS_PER_EXTRACTION || planDone || stepClosedSinceGraph
 }
 
 private fun Session.checkAnswersSince(index: Int): Int {
@@ -93,7 +94,7 @@ class GraphExtractor(
         const val EXTRACTION = """
 You read a teaching conversation and record the propositions the learner now holds, using record_proposition.
 
-Record a claim only when the learner showed they hold it, such as a check or explanation they got right. A guess marked as a guess is not held. Each claim is one self-contained statement in plain words. List as premise_ids the existing propositions it follows from, and as evidence_call_ids the ids in brackets of the questions whose answers show the learner holds it. Do not record a claim that is already in the graph. Record nothing if the learner holds nothing new. Write no text, only tool calls.
+Record a claim only when the learner showed they hold it, such as a check or explanation they got right. A guess marked as a guess is not held. Prefer several atomic propositions over one bundled claim — each distinct idea that landed is its own node. Each claim is one self-contained statement in plain words. Wire premise_ids whenever a claim follows from earlier ones so the graph has real branching structure, not a single chain; list as evidence_call_ids the ids in brackets of the questions whose answers show the learner holds it. Do not record a claim that is already in the graph. Record nothing if the learner holds nothing new. Write no text, only tool calls.
 """
     }
 }

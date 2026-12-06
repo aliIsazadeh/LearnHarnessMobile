@@ -92,6 +92,9 @@ data class StepDebrief(
     val nextTip: String = "",
 )
 
+@Serializable
+enum class StepCloseReason { TEACHER_DONE, QUESTION_CAP, REPLANNED }
+
 /** One sitting on one plan step. [fromMessage] is the hidden start marker; [toMessage] closes when the step is done. */
 @Serializable
 data class StepRun(
@@ -104,7 +107,14 @@ data class StepRun(
     val debrief: StepDebrief? = null,
     /** Learner pressed Continue on the debrief. */
     val acknowledged: Boolean = false,
-)
+    /** Snapshot of the step title when this run started, preserved if a re-plan renames or removes the step. */
+    val stepTitle: String = "",
+    val closeReason: StepCloseReason? = null,
+    /** Proposition ids added to the knowledge graph from this step run. */
+    val addedPropositionIds: List<String> = emptyList(),
+) {
+    val runKey: String get() = "$stepId#$attempt"
+}
 
 @Serializable
 enum class Confidence { GUESS, UNSURE, CONFIDENT }

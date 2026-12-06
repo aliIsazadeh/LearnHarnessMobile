@@ -1,5 +1,6 @@
 package com.esum.learnfarmore.ui.session
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -7,6 +8,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -67,16 +69,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.esum.learnfarmore.AppContainer
+import com.esum.learnfarmore.agent.LessonStage
 import com.esum.learnfarmore.agent.Question
 import com.esum.learnfarmore.agent.QuestionPurpose
 import com.esum.learnfarmore.agent.SessionStatus
 import com.esum.learnfarmore.agent.TeacherTools
 import com.esum.learnfarmore.agent.displayOptions
+import com.esum.learnfarmore.agent.isPractice
+import com.esum.learnfarmore.agent.lessonStage
 import com.esum.learnfarmore.agent.status
 import com.esum.learnfarmore.data.SessionDisplayMode
 import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.PlanStep
+import com.esum.learnfarmore.domain.StepRun
 import com.esum.learnfarmore.domain.StepStatus
+import com.esum.learnfarmore.ui.lesson.DebriefScene
+import com.esum.learnfarmore.ui.lesson.LessonScene
+import com.esum.learnfarmore.ui.roadmap.RoadmapScene
 import com.esum.learnfarmore.ui.session.components.AnsweredQuestionCard
 import com.esum.learnfarmore.ui.session.components.ErrorPanel
 import com.esum.learnfarmore.ui.session.components.GraphAddedBanner
@@ -84,6 +93,13 @@ import com.esum.learnfarmore.ui.session.components.SessionCardList
 import com.esum.learnfarmore.ui.session.components.SessionModeSwitch
 import com.esum.learnfarmore.ui.session.components.ThinkingCard
 import kotlin.math.roundToInt
+
+private sealed interface SessionSceneTarget {
+    data object Classic : SessionSceneTarget
+    data object Roadmap : SessionSceneTarget
+    data class Lesson(val run: StepRun) : SessionSceneTarget
+    data class Debrief(val run: StepRun) : SessionSceneTarget
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,11 +109,144 @@ fun SessionScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenTrail: (String) -> Unit,
+    onOpenGraph: () -> Unit = {},
+    onOpenSession: (String) -> Unit = {},
 ) {
     val viewModel = viewModel(key = sessionId) { SessionViewModel(sessionId, container) }
     val state by viewModel.state.collectAsState()
+    val graph by container.graph.graph.collectAsState()
     val session = state.session
 
+    if (session == null) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                SessionCollapsibleHeader(
+                    goal = "",
+                    hasSession = false,
+                    plan = emptyList(),
+                    displayMode = state.displayMode,
+                    collapsed = false,
+                    showRoadmapAction = false,
+                    onBack = onBack,
+                    onOpenTrail = {},
+                    onBackToRoadmap = {},
+                    onModeSelected = viewModel::setDisplayMode,
+                    onExpandHeader = {},
+                )
+            },
+        ) { padding ->
+            Box(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("This session no longer exists.")
+            }
+        }
+        return
+    }
+
+    val stage = remember(session) { session.lessonStage() }
+    val sceneTarget = when {
+        session.isPractice() || state.forceClassicChat ||
+            stage is LessonStage.Probing || stage is LessonStage.Planning -> SessionSceneTarget.Classic
+        state.viewingRoadmap -> SessionSceneTarget.Roadmap
+        stage is LessonStage.InStep -> SessionSceneTarget.Lesson(stage.run)
+        stage is LessonStage.Debrief -> SessionSceneTarget.Debrief(stage.run)
+        else -> SessionSceneTarget.Roadmap
+    }
+
+    AnimatedContent(
+        targetState = sceneTarget,
+        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+        contentKey = { target ->
+            when (target) {
+                SessionSceneTarget.Classic -> "classic"
+                SessionSceneTarget.Roadmap -> "roadmap"
+                is SessionSceneTarget.Lesson -> "lesson-${target.run.runKey}"
+                is SessionSceneTarget.Debrief -> "debrief-${target.run.runKey}"
+            }
+        },
+        label = "SessionStageTransition",
+    ) { target ->
+        when (target) {
+            SessionSceneTarget.Roadmap -> RoadmapScene(
+                session = session,
+                json = container.json,
+                canPractice = graph.propositions.isNotEmpty(),
+                onBack = onBack,
+                onOpenClassicChat = { viewModel.setForceClassicChat(true) },
+                onOpenTrail = { onOpenTrail(sessionId) },
+                onContinueStep = viewModel::startOrResumeStep,
+                onRetryStep = viewModel::retryStep,
+                onPracticeShaky = { viewModel.startPracticeFromSession(onOpenSession) },
+            )
+
+            is SessionSceneTarget.Lesson -> LessonScene(
+                session = session,
+                run = target.run,
+                state = state,
+                json = container.json,
+                onBackToRoadmap = viewModel::exitLessonToRoadmap,
+                onModeSelected = viewModel::setDisplayMode,
+                onAnswerChange = viewModel::setDraftAnswer,
+                onThinkingChange = viewModel::setDraftThinking,
+                onConfidenceSelect = viewModel::setDraftConfidence,
+                onSubmitAnswer = viewModel::submitDraftAnswer,
+                onToggleAnsweredExpanded = viewModel::toggleAnsweredExpanded,
+                onComposerTextChange = viewModel::setComposerText,
+                onSendComposerMessage = viewModel::sendComposerMessage,
+                onRetry = viewModel::retry,
+                onOpenSettings = onOpenSettings,
+            )
+
+            is SessionSceneTarget.Debrief -> DebriefScene(
+                session = session,
+                run = target.run,
+                graph = graph,
+                json = container.json,
+                debriefing = state.debriefing,
+                debriefError = state.debriefError,
+                onContinue = { viewModel.acknowledgeDebrief(target.run) },
+                onRetryStep = {
+                    val step = session.plan.firstOrNull { it.id == target.run.stepId }
+                        ?: PlanStep(target.run.stepId, target.run.stepTitle.ifBlank { target.run.stepId })
+                    viewModel.retryStep(step)
+                },
+                onRetryDebrief = { viewModel.retryDebrief(target.run) },
+                onBackToRoadmap = viewModel::exitLessonToRoadmap,
+                onOpenGraph = onOpenGraph,
+            )
+
+            SessionSceneTarget.Classic -> ClassicSessionScaffold(
+                sessionId = sessionId,
+                session = session,
+                state = state,
+                viewModel = viewModel,
+                json = container.json,
+                showRoadmapAction = !session.isPractice() && session.plan.isNotEmpty(),
+                onBack = if (state.forceClassicChat) { { viewModel.setForceClassicChat(false) } } else onBack,
+                onOpenSettings = onOpenSettings,
+                onOpenTrail = { onOpenTrail(sessionId) },
+                onBackToRoadmap = { viewModel.setForceClassicChat(false) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ClassicSessionScaffold(
+    sessionId: String,
+    session: com.esum.learnfarmore.domain.Session,
+    state: SessionViewModel.UiState,
+    viewModel: SessionViewModel,
+    json: kotlinx.serialization.json.Json,
+    showRoadmapAction: Boolean,
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenTrail: () -> Unit,
+    onBackToRoadmap: () -> Unit,
+) {
     var headerCollapsed by remember(sessionId) { mutableStateOf(false) }
     val headerScrollConnection = remember {
         object : NestedScrollConnection {
@@ -116,137 +265,133 @@ fun SessionScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             SessionCollapsibleHeader(
-                goal = session?.goal.orEmpty(),
-                hasSession = session != null,
-                plan = session?.plan.orEmpty(),
+                goal = session.goal,
+                hasSession = true,
+                plan = session.plan,
                 displayMode = state.displayMode,
                 collapsed = headerCollapsed,
+                showRoadmapAction = showRoadmapAction,
                 onBack = onBack,
-                onOpenTrail = { onOpenTrail(sessionId) },
+                onOpenTrail = onOpenTrail,
+                onBackToRoadmap = onBackToRoadmap,
                 onModeSelected = viewModel::setDisplayMode,
                 onExpandHeader = { headerCollapsed = false },
             )
         },
     ) { padding ->
-        if (session == null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("This session no longer exists.")
-            }
-        } else {
-            val items = remember(session.messages) { session.transcript(container.json) }
-            val status = remember(session) { session.status() }
-            val summary = remember(session, items) { session.summary(items) }
-            val error = state.error
+        val items = remember(session.messages) { session.transcript(json) }
+        val status = remember(session) { session.status() }
+        val summary = remember(session, items) { session.summary(items) }
+        val error = state.error
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .consumeWindowInsets(padding)
-                    .imePadding(),
-            ) {
-                summary?.let { SessionSummaryStrip(it) }
-                Crossfade(
-                    targetState = state.displayMode,
-                    animationSpec = tween(150),
-                    modifier = Modifier.weight(1f),
-                    label = "SessionDisplayModeCrossfade",
-                ) { mode ->
-                    when (mode) {
-                        SessionDisplayMode.CHAT -> {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                TranscriptList(
-                                    items = items,
-                                    expandedAnsweredIds = state.expandedAnsweredIds,
-                                    onToggleAnsweredExpanded = viewModel::toggleAnsweredExpanded,
-                                    nestedScrollConnection = headerScrollConnection,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                                    when {
-                                        state.running -> ThinkingCard()
-                                        error != null -> ErrorPanel(
-                                            message = error,
-                                            missingKey = state.missingKey,
-                                            onRetry = viewModel::retry,
-                                            onOpenSettings = onOpenSettings,
-                                        )
-                                        status is SessionStatus.AwaitingAnswer -> AnswerDock(
-                                            question = status.question,
-                                            draftQuestionId = state.draftQuestionId,
-                                            draftAnswer = state.draftAnswer,
-                                            draftThinking = state.draftThinking,
-                                            draftConfidence = state.draftConfidence,
-                                            onAnswerChange = { value ->
-                                                viewModel.setDraftAnswer(status.question.callId, value)
-                                            },
-                                            onThinkingChange = { value ->
-                                                viewModel.setDraftThinking(status.question.callId, value)
-                                            },
-                                            onConfidenceSelect = { value ->
-                                                viewModel.setDraftConfidence(status.question.callId, value)
-                                            },
-                                            onSubmit = { viewModel.submitDraftAnswer(status.question) },
-                                        )
-                                        status is SessionStatus.AwaitingLearner -> Composer(
-                                            text = state.composerText,
-                                            onTextChange = viewModel::setComposerText,
-                                            onSend = viewModel::sendComposerMessage,
-                                        )
-                                        else -> ContinueButton(onClick = viewModel::retry)
-                                    }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding(),
+        ) {
+            summary?.let { SessionSummaryStrip(it) }
+            Crossfade(
+                targetState = state.displayMode,
+                animationSpec = tween(150),
+                modifier = Modifier.weight(1f),
+                label = "SessionDisplayModeCrossfade",
+            ) { mode ->
+                when (mode) {
+                    SessionDisplayMode.CHAT -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            TranscriptList(
+                                items = items,
+                                expandedAnsweredIds = state.expandedAnsweredIds,
+                                onToggleAnsweredExpanded = viewModel::toggleAnsweredExpanded,
+                                nestedScrollConnection = headerScrollConnection,
+                                modifier = Modifier.weight(1f),
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                                when {
+                                    state.running -> ThinkingCard()
+                                    error != null -> ErrorPanel(
+                                        message = error,
+                                        missingKey = state.missingKey,
+                                        onRetry = viewModel::retry,
+                                        onOpenSettings = onOpenSettings,
+                                    )
+                                    status is SessionStatus.AwaitingAnswer -> AnswerDock(
+                                        question = status.question,
+                                        draftQuestionId = state.draftQuestionId,
+                                        draftAnswer = state.draftAnswer,
+                                        draftThinking = state.draftThinking,
+                                        draftConfidence = state.draftConfidence,
+                                        onAnswerChange = { value ->
+                                            viewModel.setDraftAnswer(status.question.callId, value)
+                                        },
+                                        onThinkingChange = { value ->
+                                            viewModel.setDraftThinking(status.question.callId, value)
+                                        },
+                                        onConfidenceSelect = { value ->
+                                            viewModel.setDraftConfidence(status.question.callId, value)
+                                        },
+                                        onSubmit = { viewModel.submitDraftAnswer(status.question) },
+                                    )
+                                    status is SessionStatus.AwaitingLearner -> Composer(
+                                        text = state.composerText,
+                                        onTextChange = viewModel::setComposerText,
+                                        onSend = viewModel::sendComposerMessage,
+                                    )
+                                    showRoadmapAction -> BackToRoadmapButton(onClick = onBackToRoadmap)
+                                    else -> ContinueButton(onClick = viewModel::retry)
                                 }
                             }
                         }
+                    }
 
-                        SessionDisplayMode.CARDS -> {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                SessionCardList(
-                                    items = items,
-                                    running = state.running,
-                                    error = error,
-                                    missingKey = state.missingKey,
-                                    draftQuestionId = state.draftQuestionId,
-                                    draftAnswer = state.draftAnswer,
-                                    draftThinking = state.draftThinking,
-                                    draftConfidence = state.draftConfidence,
-                                    expandedAnsweredIds = state.expandedAnsweredIds,
-                                    onAnswerChange = viewModel::setDraftAnswer,
-                                    onThinkingChange = viewModel::setDraftThinking,
-                                    onConfidenceSelect = viewModel::setDraftConfidence,
-                                    onSubmitAnswer = viewModel::submitDraftAnswer,
-                                    onToggleAnsweredExpanded = viewModel::toggleAnsweredExpanded,
-                                    onRetry = viewModel::retry,
-                                    onOpenSettings = onOpenSettings,
-                                    nestedScrollConnection = headerScrollConnection,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (!state.running && error == null) {
-                                    when (status) {
-                                        is SessionStatus.AwaitingLearner -> {
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                            Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                                                Composer(
-                                                    text = state.composerText,
-                                                    onTextChange = viewModel::setComposerText,
-                                                    onSend = viewModel::sendComposerMessage,
-                                                )
-                                            }
+                    SessionDisplayMode.CARDS -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            SessionCardList(
+                                items = items,
+                                running = state.running,
+                                error = error,
+                                missingKey = state.missingKey,
+                                draftQuestionId = state.draftQuestionId,
+                                draftAnswer = state.draftAnswer,
+                                draftThinking = state.draftThinking,
+                                draftConfidence = state.draftConfidence,
+                                expandedAnsweredIds = state.expandedAnsweredIds,
+                                onAnswerChange = viewModel::setDraftAnswer,
+                                onThinkingChange = viewModel::setDraftThinking,
+                                onConfidenceSelect = viewModel::setDraftConfidence,
+                                onSubmitAnswer = viewModel::submitDraftAnswer,
+                                onToggleAnsweredExpanded = viewModel::toggleAnsweredExpanded,
+                                onRetry = viewModel::retry,
+                                onOpenSettings = onOpenSettings,
+                                nestedScrollConnection = headerScrollConnection,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (!state.running && error == null) {
+                                when (status) {
+                                    is SessionStatus.AwaitingLearner -> {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                        Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                                            Composer(
+                                                text = state.composerText,
+                                                onTextChange = viewModel::setComposerText,
+                                                onSend = viewModel::sendComposerMessage,
+                                            )
                                         }
-                                        SessionStatus.NeedsTeacher -> {
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                            Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                                    }
+                                    SessionStatus.NeedsTeacher -> {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                        Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                                            if (showRoadmapAction) {
+                                                BackToRoadmapButton(onClick = onBackToRoadmap)
+                                            } else {
                                                 ContinueButton(onClick = viewModel::retry)
                                             }
                                         }
-                                        is SessionStatus.AwaitingAnswer -> Unit
                                     }
+                                    is SessionStatus.AwaitingAnswer -> Unit
                                 }
                             }
                         }
@@ -258,14 +403,27 @@ fun SessionScreen(
 }
 
 @Composable
+private fun BackToRoadmapButton(onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Text("Back to roadmap")
+    }
+}
+
+@Composable
 private fun SessionCollapsibleHeader(
     goal: String,
     hasSession: Boolean,
     plan: List<PlanStep>,
     displayMode: SessionDisplayMode,
     collapsed: Boolean,
+    showRoadmapAction: Boolean,
     onBack: () -> Unit,
     onOpenTrail: () -> Unit,
+    onBackToRoadmap: () -> Unit,
     onModeSelected: (SessionDisplayMode) -> Unit,
     onExpandHeader: () -> Unit,
 ) {
@@ -315,8 +473,15 @@ private fun SessionCollapsibleHeader(
                                 .padding(horizontal = 4.dp),
                         )
                         if (hasSession) {
-                            TextButton(onClick = onOpenTrail) {
-                                Text("Trail", style = MaterialTheme.typography.labelMedium)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (showRoadmapAction) {
+                                    TextButton(onClick = onBackToRoadmap) {
+                                        Text("Roadmap", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                                TextButton(onClick = onOpenTrail) {
+                                    Text("Trail", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         } else {
                             Box(modifier = Modifier.size(48.dp))
@@ -448,7 +613,7 @@ private fun PlanProgressHeader(
 }
 
 @Composable
-private fun ContinueButton(
+internal fun ContinueButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -464,12 +629,12 @@ private fun ContinueButton(
 }
 
 @Composable
-private fun TranscriptList(
+internal fun TranscriptList(
     items: List<TranscriptItem>,
     expandedAnsweredIds: Set<String>,
     onToggleAnsweredExpanded: (String) -> Unit,
-    nestedScrollConnection: NestedScrollConnection,
-    modifier: Modifier,
+    nestedScrollConnection: NestedScrollConnection? = null,
+    modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(items.size) {
@@ -478,7 +643,7 @@ private fun TranscriptList(
     LazyColumn(
         modifier = modifier
             .fillMaxWidth()
-            .nestedScroll(nestedScrollConnection),
+            .let { if (nestedScrollConnection != null) it.nestedScroll(nestedScrollConnection) else it },
         state = listState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -558,7 +723,7 @@ private fun PendingChatQuestionCard(question: Question) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AnswerDock(
+internal fun AnswerDock(
     question: Question,
     draftQuestionId: String?,
     draftAnswer: String,
@@ -668,7 +833,7 @@ private fun AnswerDock(
 }
 
 @Composable
-private fun Composer(
+internal fun Composer(
     text: String,
     onTextChange: (String) -> Unit,
     onSend: () -> Unit,

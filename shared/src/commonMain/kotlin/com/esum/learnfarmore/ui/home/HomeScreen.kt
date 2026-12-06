@@ -59,10 +59,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.esum.learnfarmore.AppContainer
+import com.esum.learnfarmore.agent.currentStep
 import com.esum.learnfarmore.agent.newPracticeSession
 import com.esum.learnfarmore.agent.newSession
 import com.esum.learnfarmore.agent.practiceTargets
 import com.esum.learnfarmore.domain.Session
+import com.esum.learnfarmore.domain.SessionKind
 import com.esum.learnfarmore.domain.StepStatus
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -582,7 +584,15 @@ private fun NewSessionSheet(
 }
 
 internal fun progressLabel(session: Session): String = when {
-    session.plan.isNotEmpty() -> "${session.plan.count { it.status == StepStatus.DONE }} of ${session.plan.size} steps done"
+    session.kind == SessionKind.PRACTICE -> "Practice session"
+    session.plan.isNotEmpty() && session.plan.all { it.status == StepStatus.DONE } ->
+        "${session.plan.size} of ${session.plan.size} steps done"
+    session.plan.isNotEmpty() -> {
+        val current = session.currentStep()
+        val index = if (current != null) session.plan.indexOfFirst { it.id == current.id } else -1
+        val stepNumber = if (index >= 0) index + 1 else (session.plan.count { it.status == StepStatus.DONE } + 1).coerceAtMost(session.plan.size)
+        "Step $stepNumber of ${session.plan.size}"
+    }
     session.messages.size <= 1 -> "Not started"
     else -> "Finding your starting point"
 }

@@ -68,7 +68,7 @@ class TeachingAgentTest {
     }
 
     @Test
-    fun executesToolsUntilTeacherYields() = runTest {
+    fun executesToolsUntilRoadmapGateStopsAfterSetPlan() = runTest {
         val plan = call("c1", TeacherTools.SET_PLAN) {
             putJsonArray("steps") {
                 addJsonObject { put("id", "s1"); put("title", "Light is a mix of colors") }
@@ -80,19 +80,16 @@ class TeachingAgentTest {
         }
         val client = ScriptedClient(
             ModelReply("", listOf(plan)),
-            ModelReply("Nice work today.", emptyList()),
+            ModelReply("Should not run before learner opens a step.", emptyList()),
         )
         val updates = mutableListOf<TeachingState>()
 
         val result = agent(client).run(teachingStart) { updates += it }
 
-        assertEquals(2, client.requests.size)
-        assertEquals(2, updates.size)
+        assertEquals(1, client.requests.size)
+        assertEquals(1, updates.size)
         assertEquals(listOf("s1", "s2"), result.session.plan.map { it.id })
-        assertEquals(SessionStatus.AwaitingLearner, result.session.status())
-        val resultsSent = client.requests[1].filterIsInstance<LhMessage.ToolResult>()
-        assertEquals(listOf("c1"), resultsSent.map { it.callId })
-        assertTrue(resultsSent.none { it.isError })
+        assertIs<LessonStage.Roadmap>(result.session.lessonStage())
     }
 
     @Test
@@ -211,7 +208,6 @@ class TeachingAgentTest {
             ModelReply("", listOf(question("q1", "What is light?"))),
             ModelReply("", listOf(done)),
             ModelReply("", listOf(plan)),
-            ModelReply("Here is the first step.", emptyList()),
         )
         val first = agent(client).run(start) {}
         val pending = assertIs<SessionStatus.AwaitingAnswer>(first.session.status()).question
@@ -221,10 +217,10 @@ class TeachingAgentTest {
 
         assertEquals(SessionPhase.TEACHING, result.session.phase)
         assertEquals(listOf("s1"), result.session.plan.map { it.id })
+        assertIs<LessonStage.Roadmap>(result.session.lessonStage())
         val teacherRequest = client.requests[2]
         assertEquals(1, teacherRequest.size)
         assertTrue((teacherRequest.single() as LhMessage.User).text.contains("wants to know why scattering favors blue"))
-        assertTrue(client.requests[3].none { it is LhMessage.ToolResult && it.callId == "q1" })
     }
 
     @Test

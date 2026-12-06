@@ -101,6 +101,8 @@ private fun AppNavigation(container: AppContainer, startInSettings: Boolean) {
                 onBack = back,
                 onOpenSettings = { navController.navigate(SettingsRoute) },
                 onOpenTrail = { navController.navigate(TrailRoute(it)) },
+                onOpenGraph = { navController.navigate(GraphRoute) },
+                onOpenSession = { navController.navigate(SessionRoute(it)) },
             )
         }
         composable<TrailRoute> { entry ->
