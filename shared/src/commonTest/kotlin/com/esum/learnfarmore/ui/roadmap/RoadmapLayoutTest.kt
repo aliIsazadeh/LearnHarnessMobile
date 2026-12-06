@@ -2,7 +2,7 @@ package com.esum.learnfarmore.ui.roadmap
 
 import com.esum.learnfarmore.agent.RoadmapNode
 import com.esum.learnfarmore.agent.RoadmapNodeState
-import kotlin.math.abs
+import com.esum.learnfarmore.domain.PlanStep
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -10,14 +10,38 @@ import kotlin.test.assertTrue
 class RoadmapLayoutTest {
 
     @Test
-    fun offsetFractionStaysBoundedAndCentersEndpoints() {
-        for (i in 0..25) {
-            val f = roadmapNodeOffsetFraction(i)
-            assertTrue(abs(f) <= 1f)
-        }
-        assertEquals(0f, roadmapNodeXFraction(0, 6))
-        assertEquals(0f, roadmapNodeXFraction(5, 6))
-        assertTrue(roadmapNodeXFraction(1, 6) != 0f)
+    fun dagLevelsFollowDeepestPrerequisiteAndKeepEveryEdge() {
+        val steps = listOf(
+            PlanStep("a", "A"),
+            PlanStep("b", "B"),
+            PlanStep("c", "C", dependsOn = listOf("a", "b")),
+            PlanStep("d", "D", dependsOn = listOf("c")),
+            PlanStep("e", "E", dependsOn = listOf("a")),
+        )
+        val dag = roadmapDagLayout(steps)
+        assertEquals(1, dag.placements.getValue("a").level)
+        assertEquals(1, dag.placements.getValue("b").level)
+        assertEquals(2, dag.placements.getValue("c").level)
+        assertEquals(3, dag.placements.getValue("d").level)
+        assertEquals(2, dag.placements.getValue("e").level)
+        assertEquals(4, dag.placements.getValue("goal").level)
+        assertEquals(5, dag.levels)
+        assertEquals(
+            listOf("probe" to "a", "probe" to "b", "a" to "c", "b" to "c", "c" to "d", "a" to "e", "d" to "goal", "e" to "goal"),
+            dag.edges,
+        )
+    }
+
+    @Test
+    fun dagSurvivesCyclesUnknownIdsAndEmptyPlans() {
+        val cyclic = roadmapDagLayout(
+            listOf(PlanStep("x", "X", dependsOn = listOf("y", "ghost")), PlanStep("y", "Y", dependsOn = listOf("x"))),
+        )
+        assertEquals(setOf("probe", "x", "y", "goal"), cyclic.placements.keys)
+
+        val empty = roadmapDagLayout(emptyList())
+        assertEquals(listOf("probe" to "goal"), empty.edges)
+        assertEquals(2, empty.levels)
     }
 
     @Test

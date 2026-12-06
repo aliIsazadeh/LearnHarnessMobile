@@ -9,6 +9,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,7 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -63,16 +65,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.esum.learnfarmore.agent.LessonStage
 import com.esum.learnfarmore.agent.RoadmapNode
@@ -117,15 +118,20 @@ fun RoadmapScene(
     val totalCount = session.plan.size
     val fraction = if (totalCount == 0) 0f else doneCount.toFloat() / totalCount.toFloat()
 
-    val listState = rememberLazyListState()
+    val dag = remember(session.plan) { roadmapDagLayout(session.plan) }
+    val nodeById = remember(nodes) { nodes.associateBy { it.id } }
+    val verticalState = rememberScrollState()
+    val horizontalState = rememberScrollState()
+    val density = LocalDensity.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var selectedStep by remember { mutableStateOf<PlanStep?>(null) }
     var reviewExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(session.id, nodes.size) {
-        val target = roadmapScrollTargetIndex(nodes)
-        if (target > 0) listState.scrollToItem((target - 1).coerceAtLeast(0))
+        val target = nodes.getOrNull(roadmapScrollTargetIndex(nodes))
+        val level = target?.let { dag.placements[it.id]?.level } ?: 0
+        verticalState.scrollTo(with(density) { (level * ROADMAP_CELL_HEIGHT_DP).dp.toPx() }.roundToInt())
     }
 
     Scaffold(
@@ -247,45 +253,77 @@ fun RoadmapScene(
             }
         },
     ) { padding ->
-        LazyColumn(
-            state = listState,
+        val cellW = ROADMAP_CELL_WIDTH_DP.dp
+        val cellH = ROADMAP_CELL_HEIGHT_DP.dp
+        val contentW = cellW * dag.columns
+        val contentH = cellH * dag.levels
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(top = 28.dp, bottom = 36.dp, start = 16.dp, end = 16.dp),
+                .padding(padding)
+                .verticalScroll(verticalState),
         ) {
-            itemsIndexed(nodes, key = { _, node -> node.id }) { index, node ->
-                val xFraction = roadmapNodeXFraction(index, nodes.size)
-                val nextXFraction = if (index < nodes.lastIndex) {
-                    roadmapNodeXFraction(index + 1, nodes.size)
-                } else {
-                    null
-                }
-                val isSegmentCompleted = node.state == RoadmapNodeState.DONE &&
-                    index < nodes.lastIndex &&
-                    nodes[index + 1].state != RoadmapNodeState.LOCKED
-
-                WindingRoadmapItem(
-                    node = node,
-                    xFraction = xFraction,
-                    nextXFraction = nextXFraction,
-                    segmentCompleted = isSegmentCompleted,
-                    onClick = {
-                        when {
-                            node.isProbe || node.isGoal -> Unit
-                            node.state == RoadmapNodeState.LOCKED -> {
-                                scope.launch {
-                                    snackbarHostState.currentSnackbarData?.dismiss()
-                                    snackbarHostState.showSnackbar("Finish earlier steps first")
-                                }
+            val leftPad = ((maxWidth - contentW) / 2).coerceAtLeast(16.dp)
+            Box(modifier = Modifier.fillMaxWidth().horizontalScroll(horizontalState)) {
+                Box(
+                    modifier = Modifier
+                        .padding(start = leftPad, end = 16.dp, top = 28.dp, bottom = 36.dp)
+                        .size(width = contentW, height = contentH),
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cellWPx = cellW.toPx()
+                        val cellHPx = cellH.toPx()
+                        val edgeStartPx = EDGE_START_DP.dp.toPx()
+                        val edgeEndPx = EDGE_END_DP.dp.toPx()
+                        dag.edges.forEach { (fromId, toId) ->
+                            val from = dag.placements[fromId] ?: return@forEach
+                            val to = dag.placements[toId] ?: return@forEach
+                            val startX = (from.column + 0.5f) * cellWPx
+                            val startY = from.level * cellHPx + edgeStartPx
+                            val endX = (to.column + 0.5f) * cellWPx
+                            val endY = to.level * cellHPx + edgeEndPx
+                            val midY = (startY + endY) / 2f
+                            val path = Path().apply {
+                                moveTo(startX, startY)
+                                cubicTo(startX, midY, endX, midY, endX, endY)
                             }
-                            else -> {
-                                reviewExpanded = false
-                                selectedStep = session.plan.firstOrNull { it.id == node.id }
-                            }
+                            val completed = nodeById[fromId]?.state == RoadmapNodeState.DONE &&
+                                nodeById[toId]?.state != RoadmapNodeState.LOCKED
+                            drawPath(
+                                path = path,
+                                color = if (completed) colors.primary.copy(alpha = 0.55f) else colors.outlineVariant,
+                                style = Stroke(
+                                    width = 3.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    pathEffect = if (completed) null else PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f),
+                                ),
+                            )
                         }
-                    },
-                )
+                    }
+
+                    nodes.forEach { node ->
+                        val placement = dag.placements[node.id] ?: return@forEach
+                        RoadmapStepBubble(
+                            node = node,
+                            modifier = Modifier.offset(x = cellW * placement.column, y = cellH * placement.level),
+                            onClick = {
+                                when {
+                                    node.isProbe || node.isGoal -> Unit
+                                    node.state == RoadmapNodeState.LOCKED -> {
+                                        scope.launch {
+                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                            snackbarHostState.showSnackbar("Finish earlier steps first")
+                                        }
+                                    }
+                                    else -> {
+                                        reviewExpanded = false
+                                        selectedStep = session.plan.firstOrNull { it.id == node.id }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -413,16 +451,17 @@ fun RoadmapScene(
     }
 }
 
+/** Edges leave a bubble below its label and enter the next level above its circle. */
+private const val EDGE_START_DP = 112f
+private const val EDGE_END_DP = 6f
+
 @Composable
-private fun WindingRoadmapItem(
+private fun RoadmapStepBubble(
     node: RoadmapNode,
-    xFraction: Float,
-    nextXFraction: Float?,
-    segmentCompleted: Boolean,
+    modifier: Modifier,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val maxAmplitude = 76.dp
     val nodeSize = if (node.state == RoadmapNodeState.CURRENT) 62.dp else 54.dp
 
     val pulse = if (node.state == RoadmapNodeState.CURRENT) {
@@ -438,41 +477,9 @@ private fun WindingRoadmapItem(
         1.0f
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(if (nextXFraction != null) 136.dp else 110.dp),
-    ) {
-        val ampPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxAmplitude.toPx() }
-        val centerX = constraints.maxWidth / 2f
-        val nodeCenterY = with(androidx.compose.ui.platform.LocalDensity.current) { 34.dp.toPx() }
-        val nextNodeCenterY = with(androidx.compose.ui.platform.LocalDensity.current) { (136.dp + 34.dp).toPx() }
-
-        if (nextXFraction != null) {
-            val lineColor = if (segmentCompleted) colors.primary.copy(alpha = 0.55f) else colors.outlineVariant
-            val dashEffect = if (segmentCompleted) null else PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val startX = centerX + xFraction * ampPx
-                val endX = centerX + nextXFraction * ampPx
-                val midY = (nodeCenterY + nextNodeCenterY) / 2f
-                val path = Path().apply {
-                    moveTo(startX, nodeCenterY)
-                    cubicTo(startX, midY, endX, midY, endX, nextNodeCenterY)
-                }
-                drawPath(
-                    path = path,
-                    color = lineColor,
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, pathEffect = dashEffect),
-                )
-            }
-        }
-
-        val xOffsetDp = maxAmplitude * xFraction
+    Box(modifier = modifier) {
         Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset { IntOffset(xOffsetDp.roundToPx(), 0) }
-                .width(156.dp),
+            modifier = Modifier.width(ROADMAP_CELL_WIDTH_DP.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
