@@ -85,60 +85,63 @@ val LearnHarnessShapes = Shapes(
     extraLarge = RoundedCornerShape(50),
 )
 
-val LearnHarnessTypography = Typography(
+fun learnHarnessTypography(fontScale: Float = 1f): Typography = Typography(
     headlineSmall = TextStyle(
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
+        fontSize = (20f * fontScale).sp,
+        lineHeight = (26f * fontScale).sp,
         fontWeight = FontWeight.SemiBold,
     ),
     titleMedium = TextStyle(
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
+        fontSize = (16f * fontScale).sp,
+        lineHeight = (22f * fontScale).sp,
         fontWeight = FontWeight.SemiBold,
     ),
     titleSmall = TextStyle(
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
+        fontSize = (14f * fontScale).sp,
+        lineHeight = (20f * fontScale).sp,
         fontWeight = FontWeight.SemiBold,
     ),
     bodyLarge = TextStyle(
-        fontSize = 17.sp,
-        lineHeight = 26.sp,
+        fontSize = (15f * fontScale).sp,
+        lineHeight = (22f * fontScale).sp,
     ),
     bodyMedium = TextStyle(
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
+        fontSize = (14f * fontScale).sp,
+        lineHeight = (20f * fontScale).sp,
     ),
     bodySmall = TextStyle(
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
+        fontSize = (12f * fontScale).sp,
+        lineHeight = (18f * fontScale).sp,
     ),
     labelLarge = TextStyle(
-        fontSize = 15.sp,
-        lineHeight = 20.sp,
+        fontSize = (14f * fontScale).sp,
+        lineHeight = (18f * fontScale).sp,
         fontWeight = FontWeight.SemiBold,
     ),
     labelMedium = TextStyle(
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
+        fontSize = (12f * fontScale).sp,
+        lineHeight = (16f * fontScale).sp,
         fontWeight = FontWeight.Medium,
     ),
     labelSmall = TextStyle(
-        fontSize = 11.sp,
-        lineHeight = 16.sp,
+        fontSize = (11f * fontScale).sp,
+        lineHeight = (14f * fontScale).sp,
         fontWeight = FontWeight.SemiBold,
     ),
 )
 
+val LearnHarnessTypography = learnHarnessTypography(1f)
+
 @Composable
 fun LearnHarnessTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    fontScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
     MaterialTheme(
         colorScheme = if (darkTheme) LearnHarnessDarkColors else LearnHarnessLightColors,
         shapes = LearnHarnessShapes,
-        typography = LearnHarnessTypography,
+        typography = learnHarnessTypography(fontScale),
         content = content,
     )
 }

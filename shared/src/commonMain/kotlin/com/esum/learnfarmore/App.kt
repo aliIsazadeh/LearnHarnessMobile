@@ -2,7 +2,8 @@ package com.esum.learnfarmore
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.unit.dp
+import com.esum.learnfarmore.ui.components.LearnHarnessLoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -71,7 +72,7 @@ fun App(container: AppContainer) {
                 AppNavigation(container, openSettings)
             } else {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    LearnHarnessLoadingIndicator(size = 48.dp)
                 }
             }
         }

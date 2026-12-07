@@ -66,9 +66,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.esum.learnfarmore.AppContainer
 import com.esum.learnfarmore.agent.TeachingPrompt
+import com.esum.learnfarmore.data.AppLanguage
+import com.esum.learnfarmore.data.FontSizePreset
 import com.esum.learnfarmore.data.ProviderKind
 import com.esum.learnfarmore.data.SavedToken
 import com.esum.learnfarmore.data.SessionDisplayMode
+import com.esum.learnfarmore.data.ThemeMode
 import kotlin.time.Instant
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -272,6 +275,99 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                     )
                     Spacer(Modifier.width(6.dp))
                     Text("Add token")
+                }
+            }
+
+            SettingsSectionCard(title = "Appearance") {
+                Text(
+                    text = "Theme",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val themeModes = listOf(
+                    ThemeMode.SYSTEM to "System",
+                    ThemeMode.LIGHT to "Light",
+                    ThemeMode.DARK to "Dark",
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    themeModes.forEachIndexed { index, (mode, label) ->
+                        SegmentedButton(
+                            selected = state.themeMode == mode,
+                            onClick = { viewModel.setThemeMode(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = themeModes.size),
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                inactiveContainerColor = MaterialTheme.colorScheme.surface,
+                                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        ) {
+                            Text(label)
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Font size",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val fontSizes = listOf(
+                    FontSizePreset.SMALL to "Small",
+                    FontSizePreset.DEFAULT to "Default",
+                    FontSizePreset.LARGE to "Large",
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    fontSizes.forEachIndexed { index, (preset, label) ->
+                        SegmentedButton(
+                            selected = state.fontSize == preset,
+                            onClick = { viewModel.setFontSize(preset) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = fontSizes.size),
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                inactiveContainerColor = MaterialTheme.colorScheme.surface,
+                                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        ) {
+                            Text(label)
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Language",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        val selected = state.language == lang
+                        FilterChip(
+                            selected = selected,
+                            onClick = { viewModel.setLanguage(lang) },
+                            label = { Text(lang.displayName) },
+                            leadingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                        )
+                    }
                 }
             }
 

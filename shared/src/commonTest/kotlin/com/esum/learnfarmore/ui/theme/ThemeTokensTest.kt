@@ -37,7 +37,10 @@ class ThemeTokensTest {
 
     @Test
     fun verifyTypography() {
-        assertTrue(LearnHarnessTypography.bodyLarge.fontSize.value >= 16f)
-        assertTrue(LearnHarnessTypography.bodyMedium.fontSize.value >= 16f)
+        assertEquals(15f, LearnHarnessTypography.bodyLarge.fontSize.value)
+        assertEquals(14f, LearnHarnessTypography.bodyMedium.fontSize.value)
+        assertEquals(12f, LearnHarnessTypography.bodySmall.fontSize.value)
+        assertTrue(learnHarnessTypography(1.15f).bodyMedium.fontSize.value > LearnHarnessTypography.bodyMedium.fontSize.value)
+        assertTrue(learnHarnessTypography(0.9f).bodyMedium.fontSize.value < LearnHarnessTypography.bodyMedium.fontSize.value)
     }
 }

@@ -3,10 +3,13 @@ package com.esum.learnfarmore.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.esum.learnfarmore.AppContainer
+import com.esum.learnfarmore.data.AppLanguage
+import com.esum.learnfarmore.data.FontSizePreset
 import com.esum.learnfarmore.data.ProviderKind
 import com.esum.learnfarmore.data.ProviderSettings
 import com.esum.learnfarmore.data.SavedToken
 import com.esum.learnfarmore.data.SessionDisplayMode
+import com.esum.learnfarmore.data.ThemeMode
 import com.esum.learnfarmore.sync.SyncException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +33,9 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         val statusMessage: String = "",
         val probeLimit: String = "",
         val defaultSessionMode: SessionDisplayMode = SessionDisplayMode.CARDS,
+        val themeMode: ThemeMode = ThemeMode.SYSTEM,
+        val fontSize: FontSizePreset = FontSizePreset.DEFAULT,
+        val language: AppLanguage = AppLanguage.ENGLISH,
     )
 
     private val _state = MutableStateFlow(
@@ -43,6 +49,9 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                 hasStoredKey = it.activeToken() != null,
                 probeLimit = it.probeLimit?.toString().orEmpty(),
                 defaultSessionMode = it.defaultSessionMode,
+                themeMode = it.themeMode,
+                fontSize = it.fontSize,
+                language = it.language,
             )
         }
     )
@@ -94,6 +103,12 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setDefaultSessionMode(mode: SessionDisplayMode) = _state.update { it.copy(defaultSessionMode = mode) }
 
+    fun setThemeMode(mode: ThemeMode) = _state.update { it.copy(themeMode = mode) }
+
+    fun setFontSize(preset: FontSizePreset) = _state.update { it.copy(fontSize = preset) }
+
+    fun setLanguage(language: AppLanguage) = _state.update { it.copy(language = language) }
+
     fun addToken() {
         val current = _state.value
         if (current.apiKey.isBlank()) return
@@ -139,6 +154,9 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                     baseUrl = current.baseUrl.trim(),
                     probeLimit = current.probeLimit.toIntOrNull()?.takeIf { it > 0 },
                     defaultSessionMode = current.defaultSessionMode,
+                    themeMode = current.themeMode,
+                    fontSize = current.fontSize,
+                    language = current.language,
                 ),
                 apiKey = current.apiKey.ifBlank { null },
                 tokenLabel = current.tokenLabel,
@@ -172,6 +190,9 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                 tokenLabel = if (clearDraft) "" else current.tokenLabel,
                 savedTokens = persisted.savedTokens,
                 activeTokenId = persisted.activeTokenId,
+                themeMode = persisted.themeMode,
+                fontSize = persisted.fontSize,
+                language = persisted.language,
                 hasStoredKey = persisted.activeToken() != null,
                 savedCount = if (statusMessage != null) current.savedCount + 1 else current.savedCount,
                 statusMessage = statusMessage ?: current.statusMessage,

@@ -25,6 +25,28 @@ enum class SessionDisplayMode {
 }
 
 @Serializable
+enum class ThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK,
+}
+
+@Serializable
+enum class FontSizePreset(val scale: Float) {
+    SMALL(0.9f),
+    DEFAULT(1.0f),
+    LARGE(1.15f),
+}
+
+@Serializable
+enum class AppLanguage(val code: String, val displayName: String) {
+    ENGLISH("en", "English"),
+    PERSIAN("fa", "فارسی (Persian)"),
+    SPANISH("es", "Español"),
+    FRENCH("fr", "Français"),
+}
+
+@Serializable
 data class SavedToken(
     val id: String,
     val provider: ProviderKind,
@@ -52,6 +74,9 @@ data class ProviderSettings(
     /** Testing flag: caps probe questions per session. Null lets the teacher decide when probing is done. */
     val probeLimit: Int? = null,
     val defaultSessionMode: SessionDisplayMode = SessionDisplayMode.CARDS,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val fontSize: FontSizePreset = FontSizePreset.DEFAULT,
+    val language: AppLanguage = AppLanguage.ENGLISH,
     val savedTokens: List<SavedToken> = emptyList(),
     val activeTokenId: String? = null,
 ) {
@@ -159,6 +184,9 @@ class SettingsRepository(
                         baseUrl = token.baseUrl,
                         probeLimit = settings.probeLimit,
                         defaultSessionMode = settings.defaultSessionMode,
+                        themeMode = settings.themeMode,
+                        fontSize = settings.fontSize,
+                        language = settings.language,
                         savedTokens = current.savedTokens + token,
                         activeTokenId = token.id,
                     )
@@ -180,6 +208,9 @@ class SettingsRepository(
                             baseUrl = cleanBaseUrl,
                             probeLimit = settings.probeLimit,
                             defaultSessionMode = settings.defaultSessionMode,
+                            themeMode = settings.themeMode,
+                            fontSize = settings.fontSize,
+                            language = settings.language,
                             savedTokens = updatedTokens,
                             activeTokenId = active.id,
                         )
@@ -191,6 +222,9 @@ class SettingsRepository(
                             baseUrl = cleanBaseUrl,
                             probeLimit = settings.probeLimit,
                             defaultSessionMode = settings.defaultSessionMode,
+                            themeMode = settings.themeMode,
+                            fontSize = settings.fontSize,
+                            language = settings.language,
                             activeTokenId = matching?.id,
                         )
                     }
@@ -214,6 +248,9 @@ class SettingsRepository(
                                 baseUrl = next.baseUrl,
                                 probeLimit = settings.probeLimit,
                                 defaultSessionMode = settings.defaultSessionMode,
+                                themeMode = settings.themeMode,
+                                fontSize = settings.fontSize,
+                                language = settings.language,
                                 savedTokens = remaining,
                                 activeTokenId = next.id,
                             )
@@ -224,6 +261,9 @@ class SettingsRepository(
                                 baseUrl = cleanBaseUrl,
                                 probeLimit = settings.probeLimit,
                                 defaultSessionMode = settings.defaultSessionMode,
+                                themeMode = settings.themeMode,
+                                fontSize = settings.fontSize,
+                                language = settings.language,
                                 savedTokens = remaining,
                                 activeTokenId = null,
                             )
@@ -235,6 +275,9 @@ class SettingsRepository(
                             baseUrl = cleanBaseUrl,
                             probeLimit = settings.probeLimit,
                             defaultSessionMode = settings.defaultSessionMode,
+                            themeMode = settings.themeMode,
+                            fontSize = settings.fontSize,
+                            language = settings.language,
                         )
                     }
                 }

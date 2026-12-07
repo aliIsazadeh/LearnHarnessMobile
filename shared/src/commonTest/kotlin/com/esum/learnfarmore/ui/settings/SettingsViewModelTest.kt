@@ -1,10 +1,13 @@
 package com.esum.learnfarmore.ui.settings
 
 import com.esum.learnfarmore.AppContainer
+import com.esum.learnfarmore.data.AppLanguage
+import com.esum.learnfarmore.data.FontSizePreset
 import com.esum.learnfarmore.data.ProviderKind
 import com.esum.learnfarmore.data.SavedToken
 import com.esum.learnfarmore.data.SecretStore
 import com.esum.learnfarmore.data.SessionDisplayMode
+import com.esum.learnfarmore.data.ThemeMode
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -82,11 +85,17 @@ class SettingsViewModelTest {
     fun setDefaultSessionModeAndSavePersistsChanges() = runTest {
         val vm = SettingsViewModel(container)
         vm.setDefaultSessionMode(SessionDisplayMode.CHAT)
+        vm.setThemeMode(ThemeMode.DARK)
+        vm.setFontSize(FontSizePreset.SMALL)
+        vm.setLanguage(AppLanguage.PERSIAN)
         vm.setApiKey("test-secret-key")
         vm.save()
 
         val savedState = vm.state.first { it.savedCount == 1 && it.hasStoredKey }
         assertEquals(SessionDisplayMode.CHAT, container.settings.settings.value.defaultSessionMode)
+        assertEquals(ThemeMode.DARK, container.settings.settings.value.themeMode)
+        assertEquals(FontSizePreset.SMALL, container.settings.settings.value.fontSize)
+        assertEquals(AppLanguage.PERSIAN, container.settings.settings.value.language)
         assertEquals(1, savedState.savedCount)
         assertEquals("", savedState.apiKey)
         assertTrue(savedState.hasStoredKey)
