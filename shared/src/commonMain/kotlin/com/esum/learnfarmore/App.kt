@@ -1,5 +1,6 @@
 package com.esum.learnfarmore
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.unit.dp
@@ -8,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +20,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.esum.learnfarmore.data.ThemeMode
 import com.esum.learnfarmore.ui.graph.GraphScreen
 import com.esum.learnfarmore.ui.home.HomeScreen
 import com.esum.learnfarmore.ui.onboarding.OnboardingScreen
@@ -45,7 +48,16 @@ internal object SettingsRoute
 
 @Composable
 fun App(container: AppContainer) {
-    LearnHarnessTheme {
+    val settings by container.settings.settings.collectAsState()
+    val darkTheme = when (settings.themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    LearnHarnessTheme(
+        darkTheme = darkTheme,
+        fontScale = settings.fontSize.scale,
+    ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,
@@ -72,7 +84,7 @@ fun App(container: AppContainer) {
                 AppNavigation(container, openSettings)
             } else {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    LearnHarnessLoadingIndicator(size = 48.dp)
+                    LearnHarnessLoadingIndicator(size = 50.dp)
                 }
             }
         }

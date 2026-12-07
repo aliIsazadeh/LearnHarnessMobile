@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.sin
 
-private const val CYCLE_DURATION_MS = 2400
+private const val CYCLE_DURATION_MS = 1400
 
 /**
  * Static Guided Knowledge Mark emblem: open-book foundation with rising knowledge-graph nodes.
@@ -34,7 +34,7 @@ private const val CYCLE_DURATION_MS = 2400
 @Composable
 fun LearnHarnessLogoMark(
     modifier: Modifier = Modifier,
-    size: Dp = 24.dp,
+    size: Dp = 26.dp,
     bookColor: Color = MaterialTheme.colorScheme.primary,
     branchColor: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
     nodeColor: Color = MaterialTheme.colorScheme.tertiary,
@@ -56,7 +56,7 @@ fun LearnHarnessLogoMark(
 @Composable
 fun LearnHarnessLoadingIndicator(
     modifier: Modifier = Modifier,
-    size: Dp = 24.dp,
+    size: Dp = 26.dp,
     bookColor: Color = MaterialTheme.colorScheme.primary,
     branchColor: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
     nodeColor: Color = MaterialTheme.colorScheme.tertiary,
@@ -73,15 +73,15 @@ fun LearnHarnessLoadingIndicator(
     )
 
     Canvas(modifier = modifier.size(size)) {
-        // 0..1 smooth sine wave for book breathing: scale 1 -> 1.03, alpha 0.92 -> 1.0
+        // 0..1 smooth sine wave for book breathing: scale 1 -> 1.08, alpha 0.78 -> 1.0
         val breatheWave = 0.5f - 0.5f * kotlin.math.cos(progress * 2f * PI.toFloat())
-        val bookScale = 1f + 0.03f * breatheWave
-        val bookAlpha = 0.92f + 0.08f * breatheWave
+        val bookScale = 1f + 0.08f * breatheWave
+        val bookAlpha = 0.78f + 0.22f * breatheWave
 
-        // Staggered node pulses (0ms, 360ms, 720ms offsets in 2400ms cycle -> 0f, 0.15f, 0.30f)
+        // Staggered node pulses across the 1400ms cycle
         val basePulse = pulseAt(progress, offset = 0f)
-        val leftPulse = pulseAt(progress, offset = 0.15f)
-        val topPulse = pulseAt(progress, offset = 0.30f)
+        val leftPulse = pulseAt(progress, offset = 0.18f)
+        val topPulse = pulseAt(progress, offset = 0.36f)
 
         drawLogoEmblem(
             bookColor = bookColor.copy(alpha = bookColor.alpha * bookAlpha),
@@ -90,15 +90,16 @@ fun LearnHarnessLoadingIndicator(
             bookScale = bookScale,
             dashPhaseFraction = progress,
             nodeScales = Triple(
-                0.88f + 0.30f * basePulse,
-                0.88f + 0.30f * leftPulse,
-                0.88f + 0.30f * topPulse,
+                0.80f + 0.48f * basePulse,
+                0.80f + 0.48f * leftPulse,
+                0.80f + 0.48f * topPulse,
             ),
             nodeAlphas = Triple(
-                0.65f + 0.35f * basePulse,
-                0.65f + 0.35f * leftPulse,
-                0.65f + 0.35f * topPulse,
+                0.42f + 0.58f * basePulse,
+                0.42f + 0.58f * leftPulse,
+                0.42f + 0.58f * topPulse,
             ),
+            nodeHalos = Triple(basePulse, leftPulse, topPulse),
         )
     }
 }
@@ -118,6 +119,7 @@ private fun DrawScope.drawLogoEmblem(
     dashPhaseFraction: Float? = null,
     nodeScales: Triple<Float, Float, Float> = Triple(1f, 1f, 1f),
     nodeAlphas: Triple<Float, Float, Float> = Triple(1f, 1f, 1f),
+    nodeHalos: Triple<Float, Float, Float> = Triple(0f, 0f, 0f),
 ) {
     val unit = minOf(size.width, size.height) / 120f
     fun pt(x: Float, y: Float) = Offset(x * unit, y * unit)
@@ -153,46 +155,98 @@ private fun DrawScope.drawLogoEmblem(
         cap = StrokeCap.Round,
     )
 
-    // Reasoning branches (with optional traveling dash when animating)
-    val branchEffect = dashPhaseFraction?.let { phase ->
-        val dash = 8f * unit
-        val gap = 5f * unit
-        val period = dash + gap
-        PathEffect.dashPathEffect(
-            intervals = floatArrayOf(dash, gap),
-            phase = -phase * period * 3f,
-        )
-    }
+    // Reasoning branches (with dim track + traveling dash when animating)
     val branchPath = Path().apply {
         moveTo(60f * unit, 56f * unit)
         lineTo(38f * unit, 40f * unit)
         moveTo(60f * unit, 56f * unit)
         lineTo(84f * unit, 34f * unit)
     }
-    drawPath(
-        path = branchPath,
-        color = branchColor,
-        style = Stroke(
-            width = 7f * unit,
-            cap = StrokeCap.Round,
-            pathEffect = branchEffect,
-        ),
-    )
+    if (dashPhaseFraction != null) {
+        drawPath(
+            path = branchPath,
+            color = branchColor.copy(alpha = branchColor.alpha * 0.30f),
+            style = Stroke(
+                width = 7f * unit,
+                cap = StrokeCap.Round,
+            ),
+        )
+        val dash = 10f * unit
+        val gap = 14f * unit
+        val period = dash + gap
+        drawPath(
+            path = branchPath,
+            color = branchColor,
+            style = Stroke(
+                width = 7f * unit,
+                cap = StrokeCap.Round,
+                pathEffect = PathEffect.dashPathEffect(
+                    intervals = floatArrayOf(dash, gap),
+                    phase = -dashPhaseFraction * period * 2f,
+                ),
+            ),
+        )
+    } else {
+        drawPath(
+            path = branchPath,
+            color = branchColor,
+            style = Stroke(
+                width = 7f * unit,
+                cap = StrokeCap.Round,
+            ),
+        )
+    }
 
     // Knowledge-graph nodes (base -> mid-left -> top-right)
-    drawCircle(
-        color = nodeColor.copy(alpha = nodeColor.alpha * nodeAlphas.first),
-        radius = 7.5f * unit * nodeScales.first,
+    drawNode(
         center = pt(60f, 56f),
+        baseRadius = 7.5f * unit,
+        scale = nodeScales.first,
+        alpha = nodeAlphas.first,
+        haloPulse = nodeHalos.first,
+        color = nodeColor,
+        unit = unit,
     )
-    drawCircle(
-        color = nodeColor.copy(alpha = nodeColor.alpha * nodeAlphas.second),
-        radius = 7.5f * unit * nodeScales.second,
+    drawNode(
         center = pt(38f, 40f),
+        baseRadius = 7.5f * unit,
+        scale = nodeScales.second,
+        alpha = nodeAlphas.second,
+        haloPulse = nodeHalos.second,
+        color = nodeColor,
+        unit = unit,
     )
-    drawCircle(
-        color = nodeColor.copy(alpha = nodeColor.alpha * nodeAlphas.third),
-        radius = 9f * unit * nodeScales.third,
+    drawNode(
         center = pt(84f, 34f),
+        baseRadius = 9f * unit,
+        scale = nodeScales.third,
+        alpha = nodeAlphas.third,
+        haloPulse = nodeHalos.third,
+        color = nodeColor,
+        unit = unit,
+    )
+}
+
+private fun DrawScope.drawNode(
+    center: Offset,
+    baseRadius: Float,
+    scale: Float,
+    alpha: Float,
+    haloPulse: Float,
+    color: Color,
+    unit: Float,
+) {
+    if (haloPulse > 0.05f) {
+        drawCircle(
+            color = color.copy(alpha = color.alpha * (1f - haloPulse) * 0.55f),
+            radius = baseRadius * (1f + 0.75f * haloPulse),
+            center = center,
+            style = Stroke(width = 2.2f * unit),
+        )
+    }
+    drawCircle(
+        color = color.copy(alpha = color.alpha * alpha),
+        radius = baseRadius * scale,
+        center = center,
     )
 }

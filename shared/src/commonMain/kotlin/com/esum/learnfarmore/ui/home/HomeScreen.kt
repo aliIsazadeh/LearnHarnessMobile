@@ -114,7 +114,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        LearnHarnessLogoMark(size = 24.dp)
+                        LearnHarnessLogoMark(size = 26.dp)
                         Text("LearnHarness")
                     }
                 },

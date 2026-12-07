@@ -136,7 +136,7 @@ fun ThinkingCard(modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LearnHarnessLoadingIndicator(
-                size = 24.dp,
+                size = 26.dp,
             )
             Spacer(modifier = Modifier.width(12.dp))
             Text(
