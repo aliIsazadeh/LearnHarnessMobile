@@ -63,6 +63,7 @@ import com.esum.learnfarmore.agent.currentStep
 import com.esum.learnfarmore.agent.newPracticeSession
 import com.esum.learnfarmore.agent.newSession
 import com.esum.learnfarmore.agent.practiceTargets
+import com.esum.learnfarmore.ui.components.LearnHarnessLogoMark
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.SessionKind
 import com.esum.learnfarmore.domain.StepStatus
@@ -108,7 +109,15 @@ fun HomeScreen(
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
                     actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
-                title = { Text("LearnHarness") },
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        LearnHarnessLogoMark(size = 24.dp)
+                        Text("LearnHarness")
+                    }
+                },
                 actions = {
                     if (canPractice) {
                         TextButton(
