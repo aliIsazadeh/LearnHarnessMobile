@@ -48,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -72,7 +73,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -112,6 +115,7 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
     val shakyIds = remember(sessions) { shakyPropositionIds(sessions) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
+    var canvasSize by remember { mutableStateOf(Size.Zero) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -159,8 +163,18 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
                     sessions = sessions.filter { session -> fullGraph.propositions.any { it.sessionId == session.id } },
                     sessionFilter = sessionFilter,
                     foundationsOnly = foundationsOnly,
-                    onSession = { sessionFilter = it; selectedId = null },
-                    onFoundations = { foundationsOnly = it; selectedId = null },
+                    onSession = {
+                        sessionFilter = it
+                        selectedId = null
+                        zoom = 1f
+                        pan = Offset.Zero
+                    },
+                    onFoundations = {
+                        foundationsOnly = it
+                        selectedId = null
+                        zoom = 1f
+                        pan = Offset.Zero
+                    },
                 )
                 if (tab == 0) {
                     val totalNodes = graph.propositions.size + planNodes.size
@@ -183,10 +197,12 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
                             shakyIds = shakyIds,
                             zoom = zoom,
                             pan = pan,
-                            onTransform = { zoomChange, panChange ->
-                                zoom = (zoom * zoomChange).coerceIn(MIN_ZOOM, MAX_ZOOM)
-                                pan += panChange
+                            onTransform = { centroid, size, zoomChange, panChange ->
+                                val updated = applyGraphTransform(zoom, pan, centroid, size, panChange, zoomChange)
+                                zoom = updated.zoom
+                                pan = updated.pan
                             },
+                            onCanvasSizeChange = { canvasSize = it },
                             onSelect = { selectedId = it },
                             onOpenSession = onOpenSession,
                             modifier = Modifier.fillMaxSize(),
@@ -210,6 +226,51 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             )
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(10.dp),
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        val center = Offset(canvasSize.width / 2f, canvasSize.height / 2f)
+                                        val updated = applyGraphTransform(zoom, pan, center, canvasSize, Offset.Zero, 0.72f)
+                                        zoom = updated.zoom
+                                        pan = updated.pan
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                ) {
+                                    Text("−", style = MaterialTheme.typography.titleSmall)
+                                }
+                                TextButton(
+                                    onClick = {
+                                        zoom = 1f
+                                        pan = Offset.Zero
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                ) {
+                                    Text("Fit", style = MaterialTheme.typography.labelSmall)
+                                }
+                                TextButton(
+                                    onClick = {
+                                        val center = Offset(canvasSize.width / 2f, canvasSize.height / 2f)
+                                        val updated = applyGraphTransform(zoom, pan, center, canvasSize, Offset.Zero, 1.38f)
+                                        zoom = updated.zoom
+                                        pan = updated.pan
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                ) {
+                                    Text("+", style = MaterialTheme.typography.titleSmall)
+                                }
+                            }
                         }
                     }
                     PropositionInspector(
@@ -370,13 +431,25 @@ private fun GraphCanvas(
     shakyIds: Set<String>,
     zoom: Float,
     pan: Offset,
-    onTransform: (zoomChange: Float, panChange: Offset) -> Unit,
+    onTransform: (centroid: Offset, size: Size, zoomChange: Float, panChange: Offset) -> Unit,
+    onCanvasSizeChange: (Size) -> Unit,
     onSelect: (String?) -> Unit,
     onOpenSession: (String) -> Unit,
     modifier: Modifier,
 ) {
     val positions by produceState(emptyMap<String, Offset>(), graph, plan) {
         value = withContext(Dispatchers.Default) { layoutGraph(graph, plan) }
+    }
+    val selectedNeighborIds = remember(graph, selectedId) {
+        if (selectedId == null) {
+            emptySet()
+        } else {
+            val selectedNode = graph.byId(selectedId)
+            buildSet {
+                selectedNode?.premiseIds?.let(::addAll)
+                graph.conclusionsOf(selectedId).forEach { add(it.id) }
+            }
+        }
     }
     val currentZoom by rememberUpdatedState(zoom)
     val currentPan by rememberUpdatedState(pan)
@@ -390,14 +463,28 @@ private fun GraphCanvas(
     val nodeRadius = with(density) { 9.dp.toPx() }
     val nodeStrokeWidth = with(density) { 1.5.dp.toPx() }
     val planCornerRadius = with(density) { 4.dp.toPx() }
-    val labelWidth = with(density) { 140.dp.roundToPx() }
+    val labelWidth = with(density) { 124.dp.roundToPx() }
+    val pillPadX = with(density) { 5.dp.toPx() }
+    val pillPadY = with(density) { 2.dp.toPx() }
+    val labelGap = with(density) { 5.dp.toPx() }
+    val labelPadding = with(density) { 4.dp.toPx() }
+    val obstacleMargin = with(density) { 2.dp.toPx() }
+    val pillCorner = with(density) { 6.dp.toPx() }
+    val selectedPillStroke = with(density) { 1.dp.toPx() }
+    val normalPillStroke = with(density) { 0.5.dp.toPx() }
 
     Canvas(
         modifier = modifier
             .clipToBounds()
+            .onSizeChanged { onCanvasSizeChange(Size(it.width.toFloat(), it.height.toFloat())) }
             .pointerInput(Unit) {
-                detectTransformGestures { _, panChange, zoomChange, _ ->
-                    currentOnTransform(zoomChange, panChange)
+                detectTransformGestures { centroid, panChange, zoomChange, _ ->
+                    currentOnTransform(
+                        centroid,
+                        Size(size.width.toFloat(), size.height.toFloat()),
+                        zoomChange,
+                        panChange,
+                    )
                 }
             }
             .pointerInput(positions, graph) {
@@ -417,57 +504,34 @@ private fun GraphCanvas(
             },
     ) {
         val transform = ViewTransform(size, zoom, pan)
+
+        // Pass 1: Edges (normal first, highlighted on top, then plan edges)
         graph.propositions.forEach { node ->
             val to = positions[node.id] ?: return@forEach
             node.premiseIds.forEach { premiseId ->
-                val from = positions[premiseId] ?: return@forEach
                 val highlighted = selectedId == node.id || selectedId == premiseId
+                if (highlighted) return@forEach
+                val from = positions[premiseId] ?: return@forEach
                 drawArrow(
                     from = transform.toScreen(from),
                     to = transform.toScreen(to),
-                    color = if (highlighted) colors.primary else colors.outline,
+                    color = colors.outline,
                     inset = nodeRadius,
                 )
             }
         }
-        val showLabels = positions.size <= LABEL_NODE_LIMIT || zoom >= LABEL_ZOOM
         graph.propositions.forEach { node ->
-            val position = positions[node.id] ?: return@forEach
-            val center = transform.toScreen(position)
-            val selected = node.id == selectedId
-            val radius = if (selected) nodeRadius * 1.4f else nodeRadius
-            if (selected) {
-                drawCircle(
-                    color = colors.primary.copy(alpha = 0.2f),
-                    radius = radius * 1.65f,
-                    center = center,
+            val to = positions[node.id] ?: return@forEach
+            node.premiseIds.forEach { premiseId ->
+                val highlighted = selectedId == node.id || selectedId == premiseId
+                if (!highlighted) return@forEach
+                val from = positions[premiseId] ?: return@forEach
+                drawArrow(
+                    from = transform.toScreen(from),
+                    to = transform.toScreen(to),
+                    color = colors.primary,
+                    inset = nodeRadius,
                 )
-            }
-            val fill = when {
-                selected -> colors.primary
-                node.id in shakyIds -> colors.error
-                else -> colors.secondary
-            }
-            drawCircle(
-                color = fill,
-                radius = radius,
-                center = center,
-            )
-            drawCircle(
-                color = if (selected) colors.onPrimaryContainer.copy(alpha = 0.45f) else colors.onSecondaryContainer.copy(alpha = 0.4f),
-                radius = radius,
-                center = center,
-                style = Stroke(width = nodeStrokeWidth),
-            )
-            if (showLabels || selected) {
-                val layout = textMeasurer.measure(
-                    text = node.statement,
-                    style = labelStyle,
-                    overflow = TextOverflow.Ellipsis,
-                    maxLines = 1,
-                    constraints = Constraints(maxWidth = labelWidth),
-                )
-                drawText(layout, topLeft = Offset(center.x - layout.size.width / 2f, center.y + nodeRadius * 1.6f))
             }
         }
         plan.forEach { step ->
@@ -482,6 +546,40 @@ private fun GraphCanvas(
                 )
             }
         }
+
+        // Pass 2: Nodes (non-selected propositions, selected proposition on top, then plan steps)
+        graph.propositions.forEach { node ->
+            if (node.id == selectedId) return@forEach
+            val position = positions[node.id] ?: return@forEach
+            val center = transform.toScreen(position)
+            val fill = if (node.id in shakyIds) colors.error else colors.secondary
+            drawCircle(color = fill, radius = nodeRadius, center = center)
+            drawCircle(
+                color = colors.onSecondaryContainer.copy(alpha = 0.4f),
+                radius = nodeRadius,
+                center = center,
+                style = Stroke(width = nodeStrokeWidth),
+            )
+        }
+        selectedId?.let(graph::byId)?.let { node ->
+            val position = positions[node.id]
+            if (position != null) {
+                val center = transform.toScreen(position)
+                val radius = nodeRadius * 1.4f
+                drawCircle(
+                    color = colors.primary.copy(alpha = 0.2f),
+                    radius = radius * 1.65f,
+                    center = center,
+                )
+                drawCircle(color = colors.primary, radius = radius, center = center)
+                drawCircle(
+                    color = colors.onPrimaryContainer.copy(alpha = 0.45f),
+                    radius = radius,
+                    center = center,
+                    style = Stroke(width = nodeStrokeWidth),
+                )
+            }
+        }
         plan.forEach { step ->
             val position = positions[step.id] ?: return@forEach
             val center = transform.toScreen(position)
@@ -492,6 +590,66 @@ private fun GraphCanvas(
                 size = Size(side, side),
                 cornerRadius = CornerRadius(planCornerRadius, planCornerRadius),
             )
+        }
+
+        // Pass 3: Label measurement & collision-free placement
+        val obstacles = ArrayList<NodeObstacle>(graph.propositions.size + plan.size)
+        val layouts = HashMap<String, TextLayoutResult>(graph.propositions.size + plan.size)
+        val candidates = ArrayList<LabelCandidate>(graph.propositions.size + plan.size)
+
+        graph.propositions.forEach { node ->
+            val position = positions[node.id] ?: return@forEach
+            val center = transform.toScreen(position)
+            val selected = node.id == selectedId
+            val radius = if (selected) nodeRadius * 1.4f else nodeRadius
+            obstacles += NodeObstacle(
+                id = node.id,
+                rect = LabelRect(
+                    left = center.x - radius - obstacleMargin,
+                    top = center.y - radius - obstacleMargin,
+                    right = center.x + radius + obstacleMargin,
+                    bottom = center.y + radius + obstacleMargin,
+                ),
+            )
+            val layout = textMeasurer.measure(
+                text = node.statement,
+                style = labelStyle,
+                overflow = TextOverflow.Ellipsis,
+                maxLines = if (selected) 2 else 1,
+                constraints = Constraints(maxWidth = labelWidth),
+            )
+            layouts[node.id] = layout
+            val priority = when {
+                selected -> 100
+                node.id in selectedNeighborIds -> 50
+                node.id in shakyIds -> 40
+                else -> 20
+            }
+            candidates += LabelCandidate(
+                id = node.id,
+                anchorX = center.x,
+                anchorY = center.y,
+                nodeRadius = radius,
+                width = layout.size.width + pillPadX * 2f,
+                height = layout.size.height + pillPadY * 2f,
+                priority = priority,
+                forceVisible = selected,
+            )
+        }
+
+        plan.forEach { step ->
+            val position = positions[step.id] ?: return@forEach
+            val center = transform.toScreen(position)
+            val halfSide = if (step.status == StepStatus.ACTIVE) nodeRadius * 1.4f else nodeRadius
+            obstacles += NodeObstacle(
+                id = step.id,
+                rect = LabelRect(
+                    left = center.x - halfSide - obstacleMargin,
+                    top = center.y - halfSide - obstacleMargin,
+                    right = center.x + halfSide + obstacleMargin,
+                    bottom = center.y + halfSide + obstacleMargin,
+                ),
+            )
             val layout = textMeasurer.measure(
                 text = step.title,
                 style = labelStyle,
@@ -499,7 +657,48 @@ private fun GraphCanvas(
                 maxLines = 1,
                 constraints = Constraints(maxWidth = labelWidth),
             )
-            drawText(layout, topLeft = Offset(center.x - layout.size.width / 2f, center.y + nodeRadius * 1.6f))
+            layouts[step.id] = layout
+            candidates += LabelCandidate(
+                id = step.id,
+                anchorX = center.x,
+                anchorY = center.y,
+                nodeRadius = halfSide,
+                width = layout.size.width + pillPadX * 2f,
+                height = layout.size.height + pillPadY * 2f,
+                priority = if (step.status == StepStatus.ACTIVE) 60 else 30,
+                forceVisible = false,
+            )
+        }
+
+        val placedLabels = placeNonOverlappingLabels(
+            candidates = candidates,
+            obstacles = obstacles,
+            labelGap = labelGap,
+            labelPadding = labelPadding,
+        )
+
+        // Pass 4: Draw non-overlapping pill labels on top
+        placedLabels.forEach { item ->
+            val layout = layouts[item.id] ?: return@forEach
+            val rect = item.rect
+            val isSelected = item.id == selectedId
+            val pillTopLeft = Offset(rect.left, rect.top)
+            val pillSize = Size(rect.right - rect.left, rect.bottom - rect.top)
+            val corner = CornerRadius(pillCorner, pillCorner)
+            drawRoundRect(
+                color = colors.surfaceContainerLowest.copy(alpha = 0.92f),
+                topLeft = pillTopLeft,
+                size = pillSize,
+                cornerRadius = corner,
+            )
+            drawRoundRect(
+                color = if (isSelected) colors.primary else colors.outlineVariant.copy(alpha = 0.7f),
+                topLeft = pillTopLeft,
+                size = pillSize,
+                cornerRadius = corner,
+                style = Stroke(width = if (isSelected) selectedPillStroke else normalPillStroke),
+            )
+            drawText(layout, topLeft = Offset(rect.left + pillPadX, rect.top + pillPadY))
         }
     }
 }
@@ -511,7 +710,7 @@ private fun planColor(status: StepStatus, colors: ColorScheme) = when (status) {
 }
 
 private class ViewTransform(size: Size, zoom: Float, pan: Offset) {
-    private val scale = min(size.width, size.height) / 2f * FIT * zoom
+    private val scale = min(size.width, size.height) / 2f * GRAPH_FIT_SCALE * zoom
     private val origin = Offset(size.width / 2f, size.height / 2f) + pan
 
     fun toScreen(position: Offset): Offset = origin + position * scale
@@ -920,9 +1119,4 @@ internal fun propositionLinks(
     return premises to conclusions
 }
 
-private const val MIN_ZOOM = 0.5f
-private const val MAX_ZOOM = 4f
-private const val FIT = 0.85f
-private const val LABEL_NODE_LIMIT = 25
-private const val LABEL_ZOOM = 1.6f
 private const val ARROW_ANGLE = 0.45f

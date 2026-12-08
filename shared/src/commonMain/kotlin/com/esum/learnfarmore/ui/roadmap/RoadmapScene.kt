@@ -9,9 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,6 +26,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -66,11 +65,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -92,6 +95,7 @@ import com.esum.learnfarmore.ui.session.TranscriptItem
 import com.esum.learnfarmore.ui.session.transcript
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -121,19 +125,11 @@ fun RoadmapScene(
 
     val dag = remember(session.plan) { roadmapDagLayout(session.plan) }
     val nodeById = remember(nodes) { nodes.associateBy { it.id } }
-    val verticalState = rememberScrollState()
-    val horizontalState = rememberScrollState()
     val density = LocalDensity.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var selectedStep by remember { mutableStateOf<PlanStep?>(null) }
     var reviewExpanded by remember { mutableStateOf(false) }
-
-    LaunchedEffect(session.id, nodes.size) {
-        val target = nodes.getOrNull(roadmapScrollTargetIndex(nodes))
-        val level = target?.let { dag.placements[it.id]?.level } ?: 0
-        verticalState.scrollTo(with(density) { (level * ROADMAP_CELL_HEIGHT_DP).dp.toPx() }.roundToInt())
-    }
 
     Scaffold(
         containerColor = colors.background,
@@ -256,37 +252,101 @@ fun RoadmapScene(
     ) { padding ->
         val cellW = ROADMAP_CELL_WIDTH_DP.dp
         val cellH = ROADMAP_CELL_HEIGHT_DP.dp
-        val contentW = cellW * dag.columns
-        val contentH = cellH * dag.levels
+        val padX = ROADMAP_PAD_X_DP.dp
+        val padTop = ROADMAP_PAD_TOP_DP.dp
+        val padBottom = ROADMAP_PAD_BOTTOM_DP.dp
+        val totalW = cellW * dag.columns + padX * 2
+        val totalH = cellH * dag.levels + padTop + padBottom
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(verticalState),
+                .padding(padding),
         ) {
-            val leftPad = ((maxWidth - contentW) / 2).coerceAtLeast(16.dp)
-            Box(modifier = Modifier.fillMaxWidth().horizontalScroll(horizontalState)) {
+            val viewportW = constraints.maxWidth.toFloat()
+            val viewportH = constraints.maxHeight.toFloat()
+            val totalWPx = with(density) { totalW.toPx() }
+            val totalHPx = with(density) { totalH.toPx() }
+            val cellWPx = with(density) { cellW.toPx() }
+            val cellHPx = with(density) { cellH.toPx() }
+            val padXPx = with(density) { padX.toPx() }
+            val padTopPx = with(density) { padTop.toPx() }
+
+            var transform by remember(session.id) { mutableStateOf(ViewportTransform(1f, 0f, 0f)) }
+            var initialized by remember(session.id, dag.columns, dag.levels) { mutableStateOf(false) }
+
+            fun focusCurrentTransform(): ViewportTransform {
+                val target = nodes.getOrNull(roadmapScrollTargetIndex(nodes))
+                val placement = target?.let { dag.placements[it.id] }
+                val focusX = if (placement != null) padXPx + (placement.column + 0.5f) * cellWPx else totalWPx / 2f
+                val focusY = if (placement != null) padTopPx + (placement.level + 0.5f) * cellHPx else totalHPx / 2f
+                return roadmapFocusTransform(1f, focusX, focusY, viewportW, viewportH, totalWPx, totalHPx)
+            }
+
+            LaunchedEffect(session.id, dag.columns, dag.levels, viewportW, viewportH) {
+                if (viewportW > 0f && viewportH > 0f) {
+                    if (!initialized) {
+                        transform = focusCurrentTransform()
+                        initialized = true
+                    } else {
+                        transform = clampRoadmapPan(transform, viewportW, viewportH, totalWPx, totalHPx)
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .pointerInput(viewportW, viewportH, totalWPx, totalHPx) {
+                        detectTransformGestures { centroid, panChange, zoomChange, _ ->
+                            transform = applyRoadmapTransform(
+                                current = transform,
+                                centroidX = centroid.x,
+                                centroidY = centroid.y,
+                                panDeltaX = panChange.x,
+                                panDeltaY = panChange.y,
+                                zoomChange = zoomChange,
+                                viewportWidth = viewportW,
+                                viewportHeight = viewportH,
+                                contentWidth = totalWPx,
+                                contentHeight = totalHPx,
+                            )
+                        }
+                    },
+            ) {
                 Box(
                     modifier = Modifier
-                        .padding(start = leftPad, end = 16.dp, top = 28.dp, bottom = 36.dp)
-                        .size(width = contentW, height = contentH),
+                        .wrapContentSize(align = Alignment.TopStart, unbounded = true)
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            translationX = transform.panX
+                            translationY = transform.panY
+                            scaleX = transform.zoom
+                            scaleY = transform.zoom
+                        }
+                        .size(width = totalW, height = totalH),
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val cellWPx = cellW.toPx()
-                        val cellHPx = cellH.toPx()
                         val edgeStartPx = EDGE_START_DP.dp.toPx()
                         val edgeEndPx = EDGE_END_DP.dp.toPx()
                         dag.edges.forEach { (fromId, toId) ->
                             val from = dag.placements[fromId] ?: return@forEach
                             val to = dag.placements[toId] ?: return@forEach
-                            val startX = (from.column + 0.5f) * cellWPx
-                            val startY = from.level * cellHPx + edgeStartPx
-                            val endX = (to.column + 0.5f) * cellWPx
-                            val endY = to.level * cellHPx + edgeEndPx
-                            val midY = (startY + endY) / 2f
+                            val startX = padXPx + (from.column + 0.5f) * cellWPx
+                            val startY = padTopPx + from.level * cellHPx + edgeStartPx
+                            val endX = padXPx + (to.column + 0.5f) * cellWPx
+                            val endY = padTopPx + to.level * cellHPx + edgeEndPx
+                            val detour = roadmapEdgeDetourColumns(dag, fromId, toId)
                             val path = Path().apply {
                                 moveTo(startX, startY)
-                                cubicTo(startX, midY, endX, midY, endX, endY)
+                                if (detour == 0f) {
+                                    val midY = (startY + endY) / 2f
+                                    cubicTo(startX, midY, endX, midY, endX, endY)
+                                } else {
+                                    val ctrlX = (startX + endX) / 2f + detour * cellWPx
+                                    val dy = endY - startY
+                                    cubicTo(ctrlX, startY + dy * 0.3f, ctrlX, startY + dy * 0.7f, endX, endY)
+                                }
                             }
                             val completed = nodeById[fromId]?.state == RoadmapNodeState.DONE &&
                                 nodeById[toId]?.state != RoadmapNodeState.LOCKED
@@ -306,7 +366,7 @@ fun RoadmapScene(
                         val placement = dag.placements[node.id] ?: return@forEach
                         RoadmapStepBubble(
                             node = node,
-                            modifier = Modifier.offset(x = cellW * placement.column, y = cellH * placement.level),
+                            modifier = Modifier.offset(x = padX + cellW * placement.column, y = padTop + cellH * placement.level),
                             onClick = {
                                 when {
                                     node.isProbe || node.isGoal -> Unit
@@ -323,6 +383,74 @@ fun RoadmapScene(
                                 }
                             },
                         )
+                    }
+                }
+
+                val fitZoom = roadmapFitZoom(viewportW, viewportH, totalWPx, totalHPx)
+                val isFitted = abs(transform.zoom - fitZoom) < 0.03f && fitZoom < 0.99f
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(12.dp),
+                    shape = RoundedCornerShape(50),
+                    color = colors.surfaceContainerLowest.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    shadowElevation = 2.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                transform = applyRoadmapTransform(
+                                    current = transform,
+                                    centroidX = viewportW / 2f,
+                                    centroidY = viewportH / 2f,
+                                    panDeltaX = 0f,
+                                    panDeltaY = 0f,
+                                    zoomChange = 0.75f,
+                                    viewportWidth = viewportW,
+                                    viewportHeight = viewportH,
+                                    contentWidth = totalWPx,
+                                    contentHeight = totalHPx,
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("−", style = MaterialTheme.typography.titleSmall)
+                        }
+                        TextButton(
+                            onClick = {
+                                transform = if (isFitted) {
+                                    focusCurrentTransform()
+                                } else {
+                                    roadmapFitTransform(viewportW, viewportH, totalWPx, totalHPx)
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(if (isFitted) "1:1" else "Fit", style = MaterialTheme.typography.labelMedium)
+                        }
+                        TextButton(
+                            onClick = {
+                                transform = applyRoadmapTransform(
+                                    current = transform,
+                                    centroidX = viewportW / 2f,
+                                    centroidY = viewportH / 2f,
+                                    panDeltaX = 0f,
+                                    panDeltaY = 0f,
+                                    zoomChange = 1.33f,
+                                    viewportWidth = viewportW,
+                                    viewportHeight = viewportH,
+                                    contentWidth = totalWPx,
+                                    contentHeight = totalHPx,
+                                )
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("+", style = MaterialTheme.typography.titleSmall)
+                        }
                     }
                 }
             }
@@ -453,8 +581,8 @@ fun RoadmapScene(
     }
 }
 
-/** Edges leave a bubble below its label and enter the next level above its circle. */
-private const val EDGE_START_DP = 112f
+/** Edges leave a bubble below its circle (behind its opaque label pill) and enter the next level above its circle. */
+private const val EDGE_START_DP = 66f
 private const val EDGE_END_DP = 6f
 
 @Composable
@@ -588,15 +716,28 @@ private fun RoadmapStepBubble(
             }
 
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = node.title,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (node.state == RoadmapNodeState.CURRENT) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (node.state == RoadmapNodeState.LOCKED) colors.onSurfaceVariant else colors.onBackground,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = colors.background.copy(alpha = 0.96f),
+                ) {
+                    Text(
+                        text = node.title,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (node.state == RoadmapNodeState.CURRENT) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (node.state == RoadmapNodeState.LOCKED) colors.onSurfaceVariant else colors.onBackground,
+                        textAlign = TextAlign.Center,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
         }
     }
 }

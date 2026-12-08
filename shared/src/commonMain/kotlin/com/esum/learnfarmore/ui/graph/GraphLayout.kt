@@ -1,6 +1,7 @@
 package com.esum.learnfarmore.ui.graph
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import com.esum.learnfarmore.domain.KnowledgeGraph
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.StepStatus
@@ -109,3 +110,97 @@ private const val MIN_DISTANCE = 0.01f
 private const val START_TEMPERATURE = 0.1f
 private const val MIN_TEMPERATURE = 0.001f
 private const val GRAVITY = 0.05f
+
+const val GRAPH_MIN_ZOOM = 0.2f
+const val GRAPH_MAX_ZOOM = 8f
+const val GRAPH_FIT_SCALE = 0.76f
+
+data class GraphViewTransform(val zoom: Float, val pan: Offset)
+
+fun applyGraphTransform(
+    currentZoom: Float,
+    currentPan: Offset,
+    centroid: Offset,
+    canvasSize: Size,
+    panChange: Offset,
+    zoomChange: Float,
+): GraphViewTransform {
+    val newZoom = (currentZoom * zoomChange).coerceIn(GRAPH_MIN_ZOOM, GRAPH_MAX_ZOOM)
+    val ratio = if (currentZoom > 0f) newZoom / currentZoom else 1f
+    val center = Offset(canvasSize.width / 2f, canvasSize.height / 2f)
+    val delta = centroid - center
+    val newPan = currentPan * ratio + delta * (1f - ratio) + panChange
+    return GraphViewTransform(newZoom, newPan)
+}
+
+data class LabelRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    fun intersects(other: LabelRect, padding: Float = 0f): Boolean =
+        left - padding < other.right &&
+            right + padding > other.left &&
+            top - padding < other.bottom &&
+            bottom + padding > other.top
+}
+
+data class NodeObstacle(val id: String, val rect: LabelRect)
+
+data class LabelCandidate(
+    val id: String,
+    val anchorX: Float,
+    val anchorY: Float,
+    val nodeRadius: Float,
+    val width: Float,
+    val height: Float,
+    val priority: Int,
+    val forceVisible: Boolean = false,
+)
+
+data class PlacedLabel(val id: String, val rect: LabelRect)
+
+fun placeNonOverlappingLabels(
+    candidates: List<LabelCandidate>,
+    obstacles: List<NodeObstacle>,
+    labelGap: Float,
+    labelPadding: Float,
+): List<PlacedLabel> {
+    val sorted = candidates.sortedWith(compareByDescending<LabelCandidate> { it.priority }.thenBy { it.id })
+    val placed = ArrayList<PlacedLabel>(sorted.size)
+    sorted.forEach { candidate ->
+        val below = LabelRect(
+            left = candidate.anchorX - candidate.width / 2f,
+            top = candidate.anchorY + candidate.nodeRadius + labelGap,
+            right = candidate.anchorX + candidate.width / 2f,
+            bottom = candidate.anchorY + candidate.nodeRadius + labelGap + candidate.height,
+        )
+        val above = LabelRect(
+            left = candidate.anchorX - candidate.width / 2f,
+            top = candidate.anchorY - candidate.nodeRadius - labelGap - candidate.height,
+            right = candidate.anchorX + candidate.width / 2f,
+            bottom = candidate.anchorY - candidate.nodeRadius - labelGap,
+        )
+        val right = LabelRect(
+            left = candidate.anchorX + candidate.nodeRadius + labelGap,
+            top = candidate.anchorY - candidate.height / 2f,
+            right = candidate.anchorX + candidate.nodeRadius + labelGap + candidate.width,
+            bottom = candidate.anchorY + candidate.height / 2f,
+        )
+        val left = LabelRect(
+            left = candidate.anchorX - candidate.nodeRadius - labelGap - candidate.width,
+            top = candidate.anchorY - candidate.height / 2f,
+            right = candidate.anchorX - candidate.nodeRadius - labelGap,
+            bottom = candidate.anchorY + candidate.height / 2f,
+        )
+        val options = listOf(below, above, right, left)
+        val chosen = options.firstOrNull { rect ->
+            placed.none { it.rect.intersects(rect, padding = labelPadding) } &&
+                obstacles.none { it.id != candidate.id && it.rect.intersects(rect, padding = 0f) }
+        } ?: options.firstOrNull { rect ->
+            placed.none { it.rect.intersects(rect, padding = labelPadding) }
+        }
+        if (chosen != null) {
+            placed += PlacedLabel(candidate.id, chosen)
+        } else if (candidate.forceVisible) {
+            placed += PlacedLabel(candidate.id, below)
+        }
+    }
+    return placed
+}
