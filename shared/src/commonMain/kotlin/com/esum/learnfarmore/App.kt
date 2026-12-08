@@ -57,6 +57,8 @@ fun App(container: AppContainer) {
     LearnHarnessTheme(
         darkTheme = darkTheme,
         fontScale = settings.fontSize.scale,
+        themeStyle = settings.themeStyle,
+        normalAccentColor = settings.normalAccentColor,
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),

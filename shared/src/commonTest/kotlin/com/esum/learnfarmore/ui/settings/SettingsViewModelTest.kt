@@ -3,11 +3,13 @@ package com.esum.learnfarmore.ui.settings
 import com.esum.learnfarmore.AppContainer
 import com.esum.learnfarmore.data.AppLanguage
 import com.esum.learnfarmore.data.FontSizePreset
+import com.esum.learnfarmore.data.NormalAccentColor
 import com.esum.learnfarmore.data.ProviderKind
 import com.esum.learnfarmore.data.SavedToken
 import com.esum.learnfarmore.data.SecretStore
 import com.esum.learnfarmore.data.SessionDisplayMode
 import com.esum.learnfarmore.data.ThemeMode
+import com.esum.learnfarmore.data.ThemeStyle
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -58,6 +60,8 @@ class SettingsViewModelTest {
         assertEquals("", state.baseUrl)
         assertEquals("", state.probeLimit)
         assertEquals(SessionDisplayMode.CARDS, state.defaultSessionMode)
+        assertEquals(ThemeStyle.NORMAL, state.themeStyle)
+        assertEquals(NormalAccentColor.ROASTED_PECAN, state.normalAccentColor)
     }
 
     @Test
@@ -195,5 +199,27 @@ class SettingsViewModelTest {
         assertTrue(endpointHint(ProviderKind.ANTHROPIC).contains("api.anthropic.com"))
         assertTrue(endpointHint(ProviderKind.OPENAI_COMPATIBLE).contains("api.openai.com"))
         assertTrue(endpointHint(ProviderKind.GROK).contains("api.x.ai"))
+    }
+
+    @Test
+    fun setThemeStyleAndNormalAccentPersistImmediatelyAndAcrossSave() = runTest {
+        val vm = SettingsViewModel(container)
+
+        vm.setThemeStyle(ThemeStyle.SCI_FI)
+        vm.setNormalAccentColor(NormalAccentColor.OCEAN_SLATE)
+
+        assertEquals(ThemeStyle.SCI_FI, vm.state.value.themeStyle)
+        assertEquals(NormalAccentColor.OCEAN_SLATE, vm.state.value.normalAccentColor)
+        val persisted = container.settings.settings.first {
+            it.themeStyle == ThemeStyle.SCI_FI && it.normalAccentColor == NormalAccentColor.OCEAN_SLATE
+        }
+        assertEquals(ThemeStyle.SCI_FI, persisted.themeStyle)
+        assertEquals(NormalAccentColor.OCEAN_SLATE, persisted.normalAccentColor)
+
+        vm.setThemeStyle(ThemeStyle.DIGITAL_ART)
+        vm.save()
+        vm.state.first { it.savedCount == 1 }
+        assertEquals(ThemeStyle.DIGITAL_ART, container.settings.settings.value.themeStyle)
+        assertEquals(NormalAccentColor.OCEAN_SLATE, container.settings.settings.value.normalAccentColor)
     }
 }

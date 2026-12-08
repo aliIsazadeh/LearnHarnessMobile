@@ -32,6 +32,27 @@ enum class ThemeMode {
 }
 
 @Serializable
+enum class ThemeStyle(val displayName: String, val subtitle: String) {
+    NORMAL("Normal", "Earth Study · Warm paper"),
+    DIGITAL_ART("Digital Art", "Chroma Studio · Vibrant"),
+    SCI_FI("Sci-Fi", "Orbital HUD · Neon"),
+    HIGH_CONTRAST("High Contrast", "WCAG AAA · Bold"),
+    FOCUS("Focus", "Deep Focus · Calm slate"),
+}
+
+@Serializable
+enum class NormalAccentColor(val displayName: String) {
+    ROASTED_PECAN("Pecan"),
+    SAGE_MOSS("Sage"),
+    OCEAN_SLATE("Ocean"),
+    TERRACOTTA_CLAY("Terracotta"),
+    AMBER_OCHRE("Ochre"),
+    DEEP_PLUM("Plum"),
+    COBALT_INK("Cobalt"),
+    CHARCOAL_STONE("Charcoal"),
+}
+
+@Serializable
 enum class FontSizePreset(val scale: Float) {
     SMALL(0.9f),
     DEFAULT(1.0f),
@@ -75,6 +96,8 @@ data class ProviderSettings(
     val probeLimit: Int? = null,
     val defaultSessionMode: SessionDisplayMode = SessionDisplayMode.CARDS,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val themeStyle: ThemeStyle = ThemeStyle.NORMAL,
+    val normalAccentColor: NormalAccentColor = NormalAccentColor.ROASTED_PECAN,
     val fontSize: FontSizePreset = FontSizePreset.DEFAULT,
     val language: AppLanguage = AppLanguage.ENGLISH,
     val savedTokens: List<SavedToken> = emptyList(),
@@ -185,6 +208,8 @@ class SettingsRepository(
                         probeLimit = settings.probeLimit,
                         defaultSessionMode = settings.defaultSessionMode,
                         themeMode = settings.themeMode,
+                        themeStyle = settings.themeStyle,
+                        normalAccentColor = settings.normalAccentColor,
                         fontSize = settings.fontSize,
                         language = settings.language,
                         savedTokens = current.savedTokens + token,
@@ -209,6 +234,8 @@ class SettingsRepository(
                             probeLimit = settings.probeLimit,
                             defaultSessionMode = settings.defaultSessionMode,
                             themeMode = settings.themeMode,
+                            themeStyle = settings.themeStyle,
+                            normalAccentColor = settings.normalAccentColor,
                             fontSize = settings.fontSize,
                             language = settings.language,
                             savedTokens = updatedTokens,
@@ -223,6 +250,8 @@ class SettingsRepository(
                             probeLimit = settings.probeLimit,
                             defaultSessionMode = settings.defaultSessionMode,
                             themeMode = settings.themeMode,
+                            themeStyle = settings.themeStyle,
+                            normalAccentColor = settings.normalAccentColor,
                             fontSize = settings.fontSize,
                             language = settings.language,
                             activeTokenId = matching?.id,
@@ -249,6 +278,8 @@ class SettingsRepository(
                                 probeLimit = settings.probeLimit,
                                 defaultSessionMode = settings.defaultSessionMode,
                                 themeMode = settings.themeMode,
+                                themeStyle = settings.themeStyle,
+                                normalAccentColor = settings.normalAccentColor,
                                 fontSize = settings.fontSize,
                                 language = settings.language,
                                 savedTokens = remaining,
@@ -262,6 +293,8 @@ class SettingsRepository(
                                 probeLimit = settings.probeLimit,
                                 defaultSessionMode = settings.defaultSessionMode,
                                 themeMode = settings.themeMode,
+                                themeStyle = settings.themeStyle,
+                                normalAccentColor = settings.normalAccentColor,
                                 fontSize = settings.fontSize,
                                 language = settings.language,
                                 savedTokens = remaining,
@@ -276,6 +309,8 @@ class SettingsRepository(
                             probeLimit = settings.probeLimit,
                             defaultSessionMode = settings.defaultSessionMode,
                             themeMode = settings.themeMode,
+                            themeStyle = settings.themeStyle,
+                            normalAccentColor = settings.normalAccentColor,
                             fontSize = settings.fontSize,
                             language = settings.language,
                         )
@@ -283,6 +318,25 @@ class SettingsRepository(
                 }
             }
 
+            store.write(FILE, ProviderSettings.serializer(), updated)
+            _settings.value = updated
+        }
+    }
+
+    /** Updates appearance preferences immediately without modifying saved API tokens. */
+    suspend fun updateAppearance(
+        themeStyle: ThemeStyle,
+        normalAccentColor: NormalAccentColor,
+        themeMode: ThemeMode,
+        fontSize: FontSizePreset,
+    ) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val updated = _settings.value.copy(
+                themeStyle = themeStyle,
+                normalAccentColor = normalAccentColor,
+                themeMode = themeMode,
+                fontSize = fontSize,
+            )
             store.write(FILE, ProviderSettings.serializer(), updated)
             _settings.value = updated
         }

@@ -200,4 +200,28 @@ class ProviderSettingsTest {
         assertEquals("legacy-grok", reloaded.settings.value.activeTokenId)
         assertEquals("xai-legacy-5678", reloaded.activeApiKey())
     }
+
+    @Test
+    fun themeStyleAndNormalAccentPersistAndDefaultCleanly() = runTest {
+        val secrets = MemorySecrets()
+        val (store, repo) = newRepo(secrets)
+
+        // Legacy settings without themeStyle/normalAccentColor default cleanly.
+        assertEquals(ThemeStyle.NORMAL, repo.settings.value.themeStyle)
+        assertEquals(NormalAccentColor.ROASTED_PECAN, repo.settings.value.normalAccentColor)
+
+        repo.updateAppearance(
+            themeStyle = ThemeStyle.FOCUS,
+            normalAccentColor = NormalAccentColor.SAGE_MOSS,
+            themeMode = ThemeMode.LIGHT,
+            fontSize = FontSizePreset.LARGE,
+        )
+
+        val reloaded = SettingsRepository(store, secrets)
+        reloaded.load()
+        assertEquals(ThemeStyle.FOCUS, reloaded.settings.value.themeStyle)
+        assertEquals(NormalAccentColor.SAGE_MOSS, reloaded.settings.value.normalAccentColor)
+        assertEquals(ThemeMode.LIGHT, reloaded.settings.value.themeMode)
+        assertEquals(FontSizePreset.LARGE, reloaded.settings.value.fontSize)
+    }
 }
