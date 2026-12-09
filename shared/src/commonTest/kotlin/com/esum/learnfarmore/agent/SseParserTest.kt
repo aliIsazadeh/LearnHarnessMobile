@@ -120,7 +120,8 @@ class SseParserTest {
         assertEquals("call_b", reply.toolCalls[1].id)
         assertEquals("note_learner_model", reply.toolCalls[1].name)
         assertEquals(JsonObject(emptyMap()), reply.toolCalls[1].arguments)
-        assertEquals(TokenUsage(input = 200, output = 18, cacheRead = 150, cacheWrite = null), reply.usage)
+        assertEquals(TokenUsage(input = 50, output = 18, cacheRead = 150, cacheWrite = null), reply.usage)
+        assertEquals(200, reply.usage?.totalInput)
     }
 
     @Test

@@ -319,6 +319,7 @@ private fun ClassicSessionScaffold(
                         items = items,
                         status = status,
                         running = state.running,
+                        streamingText = state.streamingText,
                         error = error,
                         missingKey = state.missingKey,
                         draftQuestionId = state.draftQuestionId,

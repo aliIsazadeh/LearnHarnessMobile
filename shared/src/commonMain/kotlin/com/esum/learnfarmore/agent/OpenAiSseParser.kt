@@ -87,10 +87,12 @@ class OpenAiSseParser(
                 ToolCall(id = acc.id, name = name, arguments = args)
             }
         val usage = if (hasUsage) {
+            val cached = cacheReadTokens?.coerceAtLeast(0)
+            val uncachedInput = inputTokens?.let { prompt -> (prompt - (cached ?: 0)).coerceAtLeast(0) }
             TokenUsage(
-                input = inputTokens,
+                input = uncachedInput,
                 output = outputTokens,
-                cacheRead = cacheReadTokens,
+                cacheRead = cached,
                 cacheWrite = null,
             )
         } else {

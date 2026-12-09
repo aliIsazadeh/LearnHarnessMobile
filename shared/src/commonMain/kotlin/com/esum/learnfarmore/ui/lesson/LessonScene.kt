@@ -99,6 +99,7 @@ import com.esum.learnfarmore.ui.session.components.GraphAddedBanner
 import com.esum.learnfarmore.ui.session.components.LearnerMessageCard
 import com.esum.learnfarmore.ui.session.components.SessionCardList
 import com.esum.learnfarmore.ui.session.components.SessionModeSwitch
+import com.esum.learnfarmore.ui.session.components.StreamingTeacherBlock
 import com.esum.learnfarmore.ui.session.components.ThinkingCard
 import com.esum.learnfarmore.ui.session.purposeLabel
 import com.esum.learnfarmore.ui.session.transcript
@@ -268,6 +269,7 @@ fun LessonScene(
                         items = items,
                         status = status,
                         running = state.running,
+                        streamingText = state.streamingText,
                         error = state.error,
                         missingKey = state.missingKey,
                         draftQuestionId = state.draftQuestionId,
@@ -558,6 +560,7 @@ internal fun FocusLessonView(
     items: List<TranscriptItem>,
     status: SessionStatus,
     running: Boolean,
+    streamingText: String = "",
     error: String?,
     missingKey: Boolean,
     draftQuestionId: String?,
@@ -702,11 +705,19 @@ internal fun FocusLessonView(
                     ) {
                         bottomMode.feedback?.let { AnswerFeedbackBanner(it) }
                         if (bottomMode.waitingForTeacher) {
-                            ThinkingCard()
+                            if (streamingText.isNotBlank()) {
+                                StreamingTeacherBlock(streamingText)
+                            } else {
+                                ThinkingCard()
+                            }
                         }
                     }
 
-                    FocusBottomBarMode.Thinking -> ThinkingCard()
+                    FocusBottomBarMode.Thinking -> if (streamingText.isNotBlank()) {
+                        StreamingTeacherBlock(streamingText)
+                    } else {
+                        ThinkingCard()
+                    }
 
                     is FocusBottomBarMode.Error -> ErrorPanel(
                         message = bottomMode.message,

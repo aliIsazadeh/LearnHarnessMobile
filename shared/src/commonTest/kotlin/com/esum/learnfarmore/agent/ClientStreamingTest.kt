@@ -137,7 +137,7 @@ class ClientStreamingTest {
         assertTrue(sentIncludeUsage)
         assertEquals(listOf("Gravity ", "acts."), deltas)
         assertEquals("Gravity acts.", reply.text)
-        assertEquals(TokenUsage(input = 30, output = 7, cacheRead = 20), reply.usage)
+        assertEquals(TokenUsage(input = 10, output = 7, cacheRead = 20), reply.usage)
     }
 
     @Test
