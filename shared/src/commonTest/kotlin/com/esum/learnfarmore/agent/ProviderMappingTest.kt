@@ -1,6 +1,7 @@
 package com.esum.learnfarmore.agent
 
 import com.esum.learnfarmore.domain.LhMessage
+import com.esum.learnfarmore.domain.SessionUsage
 import com.esum.learnfarmore.domain.ToolCall
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.Json
@@ -119,7 +120,60 @@ class ProviderMappingTest {
         assertEquals("", reply.text)
         val arguments = reply.toolCalls.single().arguments
         assertEquals(JsonPrimitive("Tides follow the moon."), arguments["statement"])
-        assertEquals(TokenUsage(input = 200, output = 5, cacheRead = 150, cacheWrite = null), reply.usage)
+        assertEquals(TokenUsage(input = 50, output = 5, cacheRead = 150, cacheWrite = null), reply.usage)
+        assertEquals(200, reply.usage?.totalInput)
+    }
+
+    @Test
+    fun openAiWithoutCachedDetailsKeepsFullPromptTokensAsInput() {
+        val body = """
+            {"choices":[{"message":{"role":"assistant","content":"Hi"}}],
+            "usage":{"prompt_tokens":200,"completion_tokens":5}}
+        """
+
+        val reply = OpenAiCompatibleClient.parseResponse(json, body)
+
+        assertEquals(TokenUsage(input = 200, output = 5, cacheRead = null, cacheWrite = null), reply.usage)
+        assertEquals(200, reply.usage?.totalInput)
+    }
+
+    @Test
+    fun openAiClampsUncachedInputAtZeroWhenCachedExceedsPrompt() {
+        val body = """
+            {"choices":[{"message":{"role":"assistant","content":"Hi"}}],
+            "usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":120}}}
+        """
+
+        val reply = OpenAiCompatibleClient.parseResponse(json, body)
+
+        assertEquals(TokenUsage(input = 0, output = 5, cacheRead = 120, cacheWrite = null), reply.usage)
+    }
+
+    @Test
+    fun anthropicAndOpenAiNormalizeCacheHitRatioIdentically() {
+        val anthropicBody = """
+            {"content":[{"type":"text","text":"Ok"}],
+            "usage":{"input_tokens":50,"output_tokens":20,"cache_read_input_tokens":150}}
+        """
+        val openAiBody = """
+            {"choices":[{"message":{"role":"assistant","content":"Ok"}}],
+            "usage":{"prompt_tokens":200,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":150}}}
+        """
+
+        val anthropicUsage = SessionUsage() + AnthropicClient.parseResponse(json, anthropicBody).usage
+        val openAiUsage = SessionUsage() + OpenAiCompatibleClient.parseResponse(json, openAiBody).usage
+
+        val expected = SessionUsage(
+            inputTokens = 50,
+            outputTokens = 20,
+            cacheReadTokens = 150,
+            cacheWriteTokens = 0,
+            requests = 1,
+        )
+        assertEquals(expected, anthropicUsage)
+        assertEquals(expected, openAiUsage)
+        assertEquals(220L, anthropicUsage.totalTokens)
+        assertEquals(0.75f, anthropicUsage.cacheHitRatio)
     }
 
     @Test

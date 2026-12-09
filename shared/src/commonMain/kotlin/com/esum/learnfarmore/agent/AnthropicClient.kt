@@ -140,6 +140,7 @@ class AnthropicClient(
                 text,
                 calls,
                 usage = response.usage?.let {
+                    // Anthropic's input_tokens is already uncached input (separate from cache_read / cache_creation).
                     TokenUsage(
                         input = it.inputTokens,
                         output = it.outputTokens,

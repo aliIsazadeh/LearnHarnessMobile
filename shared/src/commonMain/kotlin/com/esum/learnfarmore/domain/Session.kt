@@ -33,7 +33,38 @@ data class Session(
     val practiceResults: List<PracticeResult> = emptyList(),
     /** One sitting on one plan step. Empty for practice and for sessions that never opened a step. */
     val stepRuns: List<StepRun> = emptyList(),
+    /** Cumulative provider-reported token usage across teaching, extraction, debrief, and compaction. */
+    val usage: SessionUsage = SessionUsage(),
 )
+
+@Serializable
+data class SessionUsage(
+    val inputTokens: Long = 0,
+    val outputTokens: Long = 0,
+    val cacheReadTokens: Long = 0,
+    val cacheWriteTokens: Long = 0,
+    val requests: Int = 0,
+) {
+    val totalTokens: Long get() = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens
+
+    val cacheHitRatio: Float?
+        get() {
+            val denom = inputTokens + cacheReadTokens
+            return if (denom > 0L && (cacheReadTokens > 0L || cacheWriteTokens > 0L)) {
+                cacheReadTokens.toFloat() / denom.toFloat()
+            } else {
+                null
+            }
+        }
+
+    operator fun plus(other: SessionUsage): SessionUsage = SessionUsage(
+        inputTokens = inputTokens + other.inputTokens,
+        outputTokens = outputTokens + other.outputTokens,
+        cacheReadTokens = cacheReadTokens + other.cacheReadTokens,
+        cacheWriteTokens = cacheWriteTokens + other.cacheWriteTokens,
+        requests = requests + other.requests,
+    )
+}
 
 @Serializable
 enum class SessionPhase { PROBING, TEACHING }
