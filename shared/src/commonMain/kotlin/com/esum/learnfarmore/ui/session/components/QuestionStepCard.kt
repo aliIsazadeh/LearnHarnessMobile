@@ -45,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -400,6 +402,7 @@ fun ActiveQuestionCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
     val choices = remember(question.callId, question.options) {
         optionsWithDontKnow(question.displayOptions())
     }
@@ -434,7 +437,10 @@ fun ActiveQuestionCard(
                     choices.forEachIndexed { index, option ->
                         val selected = draftAnswer == option
                         Surface(
-                            onClick = { onAnswerChange(option) },
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onAnswerChange(option)
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                             color = if (selected) colors.primaryContainer else colors.surfaceContainerLow,
@@ -535,7 +541,10 @@ fun ActiveQuestionCard(
                                 val selected = draftConfidence == value
                                 SegmentedButton(
                                     selected = selected,
-                                    onClick = { onConfidenceSelect(value) },
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onConfidenceSelect(value)
+                                    },
                                     shape = SegmentedButtonDefaults.itemShape(
                                         index = index,
                                         count = Confidence.entries.size,
@@ -561,7 +570,10 @@ fun ActiveQuestionCard(
                         }
                     }
                     Button(
-                        onClick = onSubmit,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onSubmit()
+                        },
                         enabled = hasAnswer && draftConfidence != null,
                         modifier = Modifier
                             .fillMaxWidth()

@@ -60,9 +60,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,6 +88,7 @@ import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.StepRun
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.ui.components.RichText
+import com.esum.learnfarmore.ui.lesson.AnswerVerdictHapticEffect
 import com.esum.learnfarmore.ui.lesson.DebriefScene
 import com.esum.learnfarmore.ui.lesson.FocusLessonView
 import com.esum.learnfarmore.ui.lesson.LessonScene
@@ -288,6 +291,8 @@ private fun ClassicSessionScaffold(
         val status = remember(session) { session.status() }
         val summary = remember(session, items) { session.summary(items) }
         val error = state.error
+
+        AnswerVerdictHapticEffect(sessionKey = sessionId, items = items)
 
         Column(
             modifier = Modifier
@@ -767,6 +772,7 @@ internal fun AnswerDock(
     onSubmit: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
     val isCurrent = draftQuestionId == question.callId
     val answer = if (isCurrent) draftAnswer else ""
     val thinking = if (isCurrent) draftThinking else ""
@@ -786,7 +792,10 @@ internal fun AnswerDock(
                 choices.forEach { option ->
                     FilterChip(
                         selected = answer == option,
-                        onClick = { onAnswerChange(option) },
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAnswerChange(option)
+                        },
                         label = { Text(option) },
                     )
                 }
@@ -844,13 +853,19 @@ internal fun AnswerDock(
                     Confidence.entries.forEach { value ->
                         FilterChip(
                             selected = confidence == value,
-                            onClick = { onConfidenceSelect(value) },
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onConfidenceSelect(value)
+                            },
                             label = { Text(confidenceLabel(value)) },
                         )
                     }
                 }
                 Button(
-                    onClick = onSubmit,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onSubmit()
+                    },
                     enabled = hasAnswer && confidence != null,
                     modifier = Modifier
                         .fillMaxWidth()

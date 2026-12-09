@@ -1,12 +1,17 @@
 package com.esum.learnfarmore.ui.lesson
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -53,6 +58,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,6 +116,8 @@ fun LessonScene(
     val status = remember(session) { session.status() }
     val askedItems = remember(items) { items.filterIsInstance<TranscriptItem.Asked>() }
     val answeredCount = remember(askedItems) { askedItems.count { it.answer != null } }
+
+    AnswerVerdictHapticEffect(sessionKey = run.runKey, items = items)
 
     Scaffold(
         containerColor = colors.background,
@@ -365,6 +374,7 @@ internal fun FocusLessonView(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
     var deck by remember(deckKey) { mutableStateOf(FocusDeckState().syncWith(items)) }
 
     LaunchedEffect(items) {
@@ -377,8 +387,14 @@ internal fun FocusLessonView(
                 counterLabel = deck.counterLabel,
                 canGoPrevious = deck.canGoPrevious,
                 canGoNext = deck.canGoNext,
-                onPrevious = { deck = deck.goPrevious() },
-                onNext = { deck = deck.goNext() },
+                onPrevious = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    deck = deck.goPrevious()
+                },
+                onNext = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    deck = deck.goNext()
+                },
             )
         }
 
@@ -387,27 +403,43 @@ internal fun FocusLessonView(
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
-            val card = deck.currentCard
-            if (card == null) {
-                if (!running && error == null) {
-                    Box(
-                        modifier = Modifier.fillMaxSize().padding(24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "Preparing your lesson…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onSurfaceVariant,
-                        )
+            AnimatedContent(
+                targetState = deck.currentCard,
+                transitionSpec = {
+                    val forward = deck.navigationDirection >= 0
+                    val enter = slideInHorizontally(tween(200)) { width ->
+                        if (forward) width / 3 else -width / 3
+                    } + fadeIn(tween(200))
+                    val exit = slideOutHorizontally(tween(180)) { width ->
+                        if (forward) -width / 3 else width / 3
+                    } + fadeOut(tween(160))
+                    (enter togetherWith exit).using(SizeTransform(clip = false))
+                },
+                contentKey = { it?.key ?: "empty" },
+                label = "FocusCardTransition",
+                modifier = Modifier.fillMaxSize(),
+            ) { card ->
+                if (card == null) {
+                    if (!running && error == null) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Preparing your lesson…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
                     }
+                } else {
+                    FocusCardBody(
+                        card = card,
+                        expandedAnsweredIds = expandedAnsweredIds,
+                        onToggleAnsweredExpanded = onToggleAnsweredExpanded,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
-            } else {
-                FocusCardBody(
-                    card = card,
-                    expandedAnsweredIds = expandedAnsweredIds,
-                    onToggleAnsweredExpanded = onToggleAnsweredExpanded,
-                    modifier = Modifier.fillMaxSize(),
-                )
             }
         }
 
@@ -428,7 +460,10 @@ internal fun FocusLessonView(
                     )
                 ) {
                     FocusBottomBarMode.NextCard -> Button(
-                        onClick = { deck = deck.goNext() },
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            deck = deck.goNext()
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp),
@@ -732,6 +767,34 @@ private fun FocusContextCollapsible(
                     modifier = Modifier.padding(14.dp),
                 )
             }
+        }
+    }
+}
+
+
+@Composable
+internal fun AnswerVerdictHapticEffect(
+    sessionKey: String,
+    items: List<TranscriptItem>,
+) {
+    val haptics = LocalHapticFeedback.current
+    val latestGraded = remember(items) {
+        items.asReversed()
+            .filterIsInstance<TranscriptItem.Asked>()
+            .firstOrNull { it.answer?.correct != null }
+    }
+    var seenGradedKey by remember(sessionKey) { mutableStateOf(latestGraded?.key) }
+
+    LaunchedEffect(latestGraded?.key) {
+        val current = latestGraded ?: return@LaunchedEffect
+        if (current.key != seenGradedKey) {
+            seenGradedKey = current.key
+            val type = if (current.answer?.correct == true) {
+                HapticFeedbackType.LongPress
+            } else {
+                HapticFeedbackType.TextHandleMove
+            }
+            haptics.performHapticFeedback(type)
         }
     }
 }

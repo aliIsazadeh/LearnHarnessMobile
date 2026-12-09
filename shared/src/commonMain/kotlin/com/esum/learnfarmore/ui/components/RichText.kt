@@ -29,7 +29,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -546,6 +548,7 @@ private fun RichCodeBlock(
     val colors = MaterialTheme.colorScheme
     @Suppress("DEPRECATION")
     val clipboardManager = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
     var copied by remember(code) { mutableStateOf(false) }
 
     LaunchedEffect(copied) {
@@ -580,6 +583,7 @@ private fun RichCodeBlock(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             clipboardManager.setText(AnnotatedString(code))
                             copied = true
                         },

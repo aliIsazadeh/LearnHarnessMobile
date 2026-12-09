@@ -8,6 +8,8 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -20,6 +22,7 @@ fun SessionModeSwitch(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
     val options = listOf(
         SessionDisplayMode.FOCUS to "Focus",
         SessionDisplayMode.CARDS to "Cards",
@@ -32,7 +35,12 @@ fun SessionModeSwitch(
             val selected = currentMode == mode
             SegmentedButton(
                 selected = selected,
-                onClick = { onModeSelected(mode) },
+                onClick = {
+                    if (!selected) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    onModeSelected(mode)
+                },
                 shape = SegmentedButtonDefaults.itemShape(
                     index = index,
                     count = options.size,
