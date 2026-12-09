@@ -74,6 +74,10 @@ class SessionViewModelAndDualModeTest {
         container.settings.save(container.settings.settings.value.copy(defaultSessionMode = SessionDisplayMode.CHAT), null)
         val vmChat = SessionViewModel("s1", container)
         assertEquals(SessionDisplayMode.CHAT, vmChat.state.value.displayMode)
+
+        container.settings.save(container.settings.settings.value.copy(defaultSessionMode = SessionDisplayMode.FOCUS), null)
+        val vmFocus = SessionViewModel("s1", container)
+        assertEquals(SessionDisplayMode.FOCUS, vmFocus.state.value.displayMode)
     }
 
     @Test
@@ -110,6 +114,15 @@ class SessionViewModelAndDualModeTest {
         assertEquals(Confidence.CONFIDENT, state2.draftConfidence)
         assertEquals("Composer hello", state2.composerText)
         assertTrue("ans1" in state2.expandedAnsweredIds)
+
+        vm.setDisplayMode(SessionDisplayMode.FOCUS)
+        val state3 = vm.state.value
+        assertEquals(SessionDisplayMode.FOCUS, state3.displayMode)
+        assertEquals("My Answer", state3.draftAnswer)
+        assertEquals("My Thinking", state3.draftThinking)
+        assertEquals(Confidence.CONFIDENT, state3.draftConfidence)
+        assertEquals("Composer hello", state3.composerText)
+        assertTrue("ans1" in state3.expandedAnsweredIds)
     }
 
     @Test

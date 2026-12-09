@@ -20,6 +20,7 @@ enum class ProviderKind(val defaultModel: String) {
 
 @Serializable
 enum class SessionDisplayMode {
+    FOCUS,
     CHAT,
     CARDS,
 }

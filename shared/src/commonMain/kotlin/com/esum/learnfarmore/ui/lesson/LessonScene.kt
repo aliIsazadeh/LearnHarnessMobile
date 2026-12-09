@@ -1,23 +1,40 @@
 package com.esum.learnfarmore.ui.lesson
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -27,10 +44,16 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,16 +64,22 @@ import com.esum.learnfarmore.data.SessionDisplayMode
 import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.StepRun
+import com.esum.learnfarmore.ui.components.RichText
 import com.esum.learnfarmore.ui.session.AnswerDock
+import com.esum.learnfarmore.ui.session.AnswerFeedbackBanner
 import com.esum.learnfarmore.ui.session.Composer
 import com.esum.learnfarmore.ui.session.ContinueButton
 import com.esum.learnfarmore.ui.session.SessionViewModel
 import com.esum.learnfarmore.ui.session.TranscriptItem
 import com.esum.learnfarmore.ui.session.TranscriptList
+import com.esum.learnfarmore.ui.session.components.AnsweredQuestionCard
 import com.esum.learnfarmore.ui.session.components.ErrorPanel
+import com.esum.learnfarmore.ui.session.components.GraphAddedBanner
+import com.esum.learnfarmore.ui.session.components.LearnerMessageCard
 import com.esum.learnfarmore.ui.session.components.SessionCardList
 import com.esum.learnfarmore.ui.session.components.SessionModeSwitch
 import com.esum.learnfarmore.ui.session.components.ThinkingCard
+import com.esum.learnfarmore.ui.session.purposeLabel
 import com.esum.learnfarmore.ui.session.transcript
 import kotlinx.serialization.json.Json
 
@@ -110,10 +139,17 @@ fun LessonScene(
                                 .weight(1f)
                                 .padding(horizontal = 8.dp),
                         )
+                        Spacer(modifier = Modifier.size(48.dp))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
                         SessionModeSwitch(
                             currentMode = state.displayMode,
                             onModeSelected = onModeSelected,
-                            modifier = Modifier.padding(end = 8.dp),
                         )
                     }
                     Row(
@@ -183,6 +219,33 @@ fun LessonScene(
                 label = "LessonDisplayModeCrossfade",
             ) { mode ->
                 when (mode) {
+                    SessionDisplayMode.FOCUS -> FocusLessonView(
+                        deckKey = run.runKey,
+                        items = items,
+                        status = status,
+                        running = state.running,
+                        error = state.error,
+                        missingKey = state.missingKey,
+                        draftQuestionId = state.draftQuestionId,
+                        draftAnswer = state.draftAnswer,
+                        draftThinking = state.draftThinking,
+                        draftConfidence = state.draftConfidence,
+                        expandedAnsweredIds = state.expandedAnsweredIds,
+                        composerText = state.composerText,
+                        continueLabel = "Continue",
+                        onAnswerChange = onAnswerChange,
+                        onThinkingChange = onThinkingChange,
+                        onConfidenceSelect = onConfidenceSelect,
+                        onSubmitAnswer = onSubmitAnswer,
+                        onToggleAnsweredExpanded = onToggleAnsweredExpanded,
+                        onComposerTextChange = onComposerTextChange,
+                        onSendComposerMessage = onSendComposerMessage,
+                        onContinue = onRetry,
+                        onRetry = onRetry,
+                        onOpenSettings = onOpenSettings,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
                     SessionDisplayMode.CHAT -> {
                         Column(modifier = Modifier.fillMaxSize()) {
                             TranscriptList(
@@ -268,6 +331,406 @@ fun LessonScene(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+internal fun FocusLessonView(
+    deckKey: String,
+    items: List<TranscriptItem>,
+    status: SessionStatus,
+    running: Boolean,
+    error: String?,
+    missingKey: Boolean,
+    draftQuestionId: String?,
+    draftAnswer: String,
+    draftThinking: String,
+    draftConfidence: Confidence?,
+    expandedAnsweredIds: Set<String>,
+    composerText: String,
+    continueLabel: String,
+    onAnswerChange: (String, String) -> Unit,
+    onThinkingChange: (String, String) -> Unit,
+    onConfidenceSelect: (String, Confidence) -> Unit,
+    onSubmitAnswer: (Question) -> Unit,
+    onToggleAnsweredExpanded: (String) -> Unit,
+    onComposerTextChange: (String) -> Unit,
+    onSendComposerMessage: () -> Unit,
+    onContinue: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    var deck by remember(deckKey) { mutableStateOf(FocusDeckState().syncWith(items)) }
+
+    LaunchedEffect(items) {
+        deck = deck.syncWith(items)
+    }
+
+    Column(modifier = modifier) {
+        if (deck.totalCards > 0) {
+            FocusDeckPagerBar(
+                counterLabel = deck.counterLabel,
+                canGoPrevious = deck.canGoPrevious,
+                canGoNext = deck.canGoNext,
+                onPrevious = { deck = deck.goPrevious() },
+                onNext = { deck = deck.goNext() },
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            val card = deck.currentCard
+            if (card == null) {
+                if (!running && error == null) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Preparing your lesson…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                FocusCardBody(
+                    card = card,
+                    expandedAnsweredIds = expandedAnsweredIds,
+                    onToggleAnsweredExpanded = onToggleAnsweredExpanded,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        HorizontalDivider(color = colors.outlineVariant)
+        Surface(color = colors.surface) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+            ) {
+                when (
+                    val bottomMode = resolveFocusBottomBar(
+                        deck = deck,
+                        status = status,
+                        running = running,
+                        error = error,
+                        missingKey = missingKey,
+                    )
+                ) {
+                    FocusBottomBarMode.NextCard -> Button(
+                        onClick = { deck = deck.goNext() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text("Next")
+                    }
+
+                    is FocusBottomBarMode.AnswerQuestion -> Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 340.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        AnswerDock(
+                            question = bottomMode.question,
+                            draftQuestionId = draftQuestionId,
+                            draftAnswer = draftAnswer,
+                            draftThinking = draftThinking,
+                            draftConfidence = draftConfidence,
+                            onAnswerChange = { value -> onAnswerChange(bottomMode.question.callId, value) },
+                            onThinkingChange = { value -> onThinkingChange(bottomMode.question.callId, value) },
+                            onConfidenceSelect = { value -> onConfidenceSelect(bottomMode.question.callId, value) },
+                            onSubmit = { onSubmitAnswer(bottomMode.question) },
+                        )
+                    }
+
+                    is FocusBottomBarMode.AnsweredFeedback -> Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        bottomMode.feedback?.let { AnswerFeedbackBanner(it) }
+                        if (bottomMode.waitingForTeacher) {
+                            ThinkingCard()
+                        }
+                    }
+
+                    FocusBottomBarMode.Thinking -> ThinkingCard()
+
+                    is FocusBottomBarMode.Error -> ErrorPanel(
+                        message = bottomMode.message,
+                        missingKey = bottomMode.missingKey,
+                        onRetry = onRetry,
+                        onOpenSettings = onOpenSettings,
+                    )
+
+                    FocusBottomBarMode.Composer -> Composer(
+                        text = composerText,
+                        onTextChange = onComposerTextChange,
+                        onSend = onSendComposerMessage,
+                    )
+
+                    FocusBottomBarMode.Continue -> Button(
+                        onClick = onContinue,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text(continueLabel)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusDeckPagerBar(
+    counterLabel: String,
+    canGoPrevious: Boolean,
+    canGoNext: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        FocusPagerPill(
+            label = "Previous",
+            enabled = canGoPrevious,
+            leadingIcon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+            trailingIcon = null,
+            onClick = onPrevious,
+        )
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = colors.surfaceContainerHigh,
+        ) {
+            Text(
+                text = counterLabel,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+        }
+        FocusPagerPill(
+            label = "Next",
+            enabled = canGoNext,
+            leadingIcon = null,
+            trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            onClick = onNext,
+        )
+    }
+}
+
+@Composable
+private fun FocusPagerPill(
+    label: String,
+    enabled: Boolean,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector?,
+    trailingIcon: androidx.compose.ui.graphics.vector.ImageVector?,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(50),
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        modifier = Modifier.alpha(if (enabled) 1f else 0.4f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = colors.onSurface,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.onSurface,
+            )
+            if (trailingIcon != null) {
+                Icon(
+                    imageVector = trailingIcon,
+                    contentDescription = null,
+                    tint = colors.onSurface,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusCardBody(
+    card: FocusCard,
+    expandedAnsweredIds: Set<String>,
+    onToggleAnsweredExpanded: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val scrollState = remember(card.key) { ScrollState(0) }
+
+    Column(
+        modifier = modifier
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        when (val item = card.item) {
+            is TranscriptItem.Teacher -> {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    shadowElevation = 1.dp,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "EXPLANATION",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.primary,
+                        )
+                        RichText(
+                            text = item.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.onSurface,
+                        )
+                    }
+                }
+            }
+
+            is TranscriptItem.Learner -> LearnerMessageCard(item.text)
+
+            is TranscriptItem.Recorded -> GraphAddedBanner(item.statement)
+
+            is TranscriptItem.Asked -> {
+                if (!card.precedingExplanation.isNullOrBlank()) {
+                    FocusContextCollapsible(
+                        cardKey = card.key,
+                        explanation = card.precedingExplanation,
+                    )
+                }
+                if (item.answer == null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = colors.surfaceContainerLowest,
+                        border = BorderStroke(1.5.dp, colors.primary.copy(alpha = 0.65f)),
+                        shadowElevation = 2.dp,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = purposeLabel(item.question.purpose).uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.primary,
+                            )
+                            RichText(
+                                text = item.question.prompt,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.onSurface,
+                            )
+                        }
+                    }
+                } else {
+                    AnsweredQuestionCard(
+                        question = item.question,
+                        answer = item.answer,
+                        expanded = item.key in expandedAnsweredIds,
+                        onToggleExpand = { onToggleAnsweredExpanded(item.key) },
+                    )
+                }
+            }
+        }
+
+        card.recordedNotes.forEach { statement ->
+            GraphAddedBanner(statement)
+        }
+    }
+}
+
+@Composable
+private fun FocusContextCollapsible(
+    cardKey: String,
+    explanation: String,
+) {
+    val colors = MaterialTheme.colorScheme
+    var expanded by remember(cardKey) { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            onClick = { expanded = !expanded },
+            shape = RoundedCornerShape(50),
+            color = colors.surfaceContainerHigh,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "Context",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.primary,
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Hide explanation context" else "Show explanation context",
+                    tint = colors.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = colors.surfaceContainerLow,
+                border = BorderStroke(1.dp, colors.outlineVariant),
+            ) {
+                RichText(
+                    text = explanation,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(14.dp),
+                )
             }
         }
     }

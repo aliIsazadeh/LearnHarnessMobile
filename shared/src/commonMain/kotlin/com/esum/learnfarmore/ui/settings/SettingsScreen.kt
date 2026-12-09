@@ -444,6 +444,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 val modes = listOf(
+                    SessionDisplayMode.FOCUS to "Focus",
                     SessionDisplayMode.CARDS to "Cards",
                     SessionDisplayMode.CHAT to "Chat",
                 )
@@ -459,8 +460,14 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                                 inactiveContainerColor = MaterialTheme.colorScheme.surface,
                                 inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             ),
+                            icon = {},
                         ) {
-                            Text(label)
+                            Text(
+                                text = label,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }

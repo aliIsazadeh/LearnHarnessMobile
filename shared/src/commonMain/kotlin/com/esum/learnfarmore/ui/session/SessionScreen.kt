@@ -87,6 +87,7 @@ import com.esum.learnfarmore.domain.StepRun
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.ui.components.RichText
 import com.esum.learnfarmore.ui.lesson.DebriefScene
+import com.esum.learnfarmore.ui.lesson.FocusLessonView
 import com.esum.learnfarmore.ui.lesson.LessonScene
 import com.esum.learnfarmore.ui.roadmap.RoadmapScene
 import com.esum.learnfarmore.ui.session.components.AnsweredQuestionCard
@@ -303,6 +304,33 @@ private fun ClassicSessionScaffold(
                 label = "SessionDisplayModeCrossfade",
             ) { mode ->
                 when (mode) {
+                    SessionDisplayMode.FOCUS -> FocusLessonView(
+                        deckKey = sessionId,
+                        items = items,
+                        status = status,
+                        running = state.running,
+                        error = error,
+                        missingKey = state.missingKey,
+                        draftQuestionId = state.draftQuestionId,
+                        draftAnswer = state.draftAnswer,
+                        draftThinking = state.draftThinking,
+                        draftConfidence = state.draftConfidence,
+                        expandedAnsweredIds = state.expandedAnsweredIds,
+                        composerText = state.composerText,
+                        continueLabel = if (showRoadmapAction) "Back to roadmap" else "Continue",
+                        onAnswerChange = viewModel::setDraftAnswer,
+                        onThinkingChange = viewModel::setDraftThinking,
+                        onConfidenceSelect = viewModel::setDraftConfidence,
+                        onSubmitAnswer = viewModel::submitDraftAnswer,
+                        onToggleAnsweredExpanded = viewModel::toggleAnsweredExpanded,
+                        onComposerTextChange = viewModel::setComposerText,
+                        onSendComposerMessage = viewModel::sendComposerMessage,
+                        onContinue = if (showRoadmapAction) onBackToRoadmap else viewModel::retry,
+                        onRetry = viewModel::retry,
+                        onOpenSettings = onOpenSettings,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
                     SessionDisplayMode.CHAT -> {
                         Column(modifier = Modifier.fillMaxSize()) {
                             TranscriptList(

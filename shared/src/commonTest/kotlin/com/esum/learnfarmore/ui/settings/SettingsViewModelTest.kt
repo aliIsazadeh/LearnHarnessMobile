@@ -88,7 +88,7 @@ class SettingsViewModelTest {
     @Test
     fun setDefaultSessionModeAndSavePersistsChanges() = runTest {
         val vm = SettingsViewModel(container)
-        vm.setDefaultSessionMode(SessionDisplayMode.CHAT)
+        vm.setDefaultSessionMode(SessionDisplayMode.FOCUS)
         vm.setThemeMode(ThemeMode.DARK)
         vm.setFontSize(FontSizePreset.SMALL)
         vm.setLanguage(AppLanguage.PERSIAN)
@@ -96,7 +96,7 @@ class SettingsViewModelTest {
         vm.save()
 
         val savedState = vm.state.first { it.savedCount == 1 && it.hasStoredKey }
-        assertEquals(SessionDisplayMode.CHAT, container.settings.settings.value.defaultSessionMode)
+        assertEquals(SessionDisplayMode.FOCUS, container.settings.settings.value.defaultSessionMode)
         assertEquals(ThemeMode.DARK, container.settings.settings.value.themeMode)
         assertEquals(FontSizePreset.SMALL, container.settings.settings.value.fontSize)
         assertEquals(AppLanguage.PERSIAN, container.settings.settings.value.language)
