@@ -454,6 +454,5 @@ class SessionViewModelAndDualModeTest {
         assertTrue(failedState.tangent.messages.isEmpty())
         assertEquals("Why blue?", failedState.tangent.input)
         assertEquals(initialMessages, container.sessions.get("s1")!!.messages)
->>>>>>> feat/spaced-repetition-and-tangents
     }
 }
