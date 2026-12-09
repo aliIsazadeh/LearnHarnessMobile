@@ -37,6 +37,7 @@ class TeacherRunner(
         val turnId: Long = 0,
         val debriefing: Boolean = false,
         val debriefError: String? = null,
+        val streamingText: String = "",
     )
 
     private val _states = MutableStateFlow<Map<String, RunState>>(emptyMap())
@@ -126,6 +127,26 @@ class TeacherRunner(
                 result = turnLock.withLock {
                     teach(
                         sessionId = sessionId,
+                        onStreamDelta = { delta ->
+                            _states.update { current ->
+                                val prev = current[sessionId]
+                                if (prev?.turnId == turnId && prev.running) {
+                                    current + (sessionId to prev.copy(streamingText = prev.streamingText + delta))
+                                } else {
+                                    current
+                                }
+                            }
+                        },
+                        onStreamReset = {
+                            _states.update { current ->
+                                val prev = current[sessionId]
+                                if (prev?.turnId == turnId && prev.streamingText.isNotEmpty()) {
+                                    current + (sessionId to prev.copy(streamingText = ""))
+                                } else {
+                                    current
+                                }
+                            }
+                        },
                         onTeacherDone = { pendingDebrief ->
                             _states.update { current ->
                                 if (current[sessionId]?.turnId == turnId) {
@@ -151,7 +172,12 @@ class TeacherRunner(
     }
 
     /** [onTeacherDone] lets the learner answer or open debrief while extraction and debriefing run. */
-    private suspend fun teach(sessionId: String, onTeacherDone: (pendingDebrief: Boolean) -> Unit): RunState {
+    private suspend fun teach(
+        sessionId: String,
+        onStreamDelta: (String) -> Unit,
+        onStreamReset: () -> Unit,
+        onTeacherDone: (pendingDebrief: Boolean) -> Unit,
+    ): RunState {
         var session = sessions.get(sessionId) ?: return RunState()
         val provider = settings.settings.value
         val apiKey = settings.activeApiKey().orEmpty()
@@ -168,7 +194,17 @@ class TeacherRunner(
             session = sessions.get(sessionId) ?: session
         }
 
-        val turn = runTeacher(session, client, labels, provider.probeLimit, overflowRetry = true, compactor, provider)
+        val turn = runTeacher(
+            session = session,
+            client = client,
+            labels = labels,
+            maxProbes = provider.probeLimit,
+            overflowRetry = true,
+            compactor = compactor,
+            provider = provider,
+            onStreamDelta = onStreamDelta,
+            onStreamReset = onStreamReset,
+        )
         val closedRun = turn.session.stepRuns.lastOrNull { it.toMessage != null && it.debrief == null }
         onTeacherDone(closedRun != null)
 
@@ -231,10 +267,16 @@ class TeacherRunner(
         overflowRetry: Boolean,
         compactor: ContextCompactor,
         provider: ProviderSettings,
+        onStreamDelta: (String) -> Unit,
+        onStreamReset: () -> Unit,
     ): TeachingState {
         return try {
             TeachingAgent(client, clock, maxProbes = maxProbes)
-                .run(TeachingState(session, graph.graph.value, labels)) { update ->
+                .run(
+                    initial = TeachingState(session, graph.graph.value, labels),
+                    onStreamDelta = onStreamDelta,
+                    onStreamReset = onStreamReset,
+                ) { update ->
                     sessions.save(update.session)
                 }
         } catch (e: Exception) {
@@ -249,7 +291,17 @@ class TeacherRunner(
                 throw e
             }
             sessions.save(compacted)
-            runTeacher(compacted, client, labels, maxProbes, overflowRetry = false, compactor, provider)
+            runTeacher(
+                session = compacted,
+                client = client,
+                labels = labels,
+                maxProbes = maxProbes,
+                overflowRetry = false,
+                compactor = compactor,
+                provider = provider,
+                onStreamDelta = onStreamDelta,
+                onStreamReset = onStreamReset,
+            )
         }
     }
 }

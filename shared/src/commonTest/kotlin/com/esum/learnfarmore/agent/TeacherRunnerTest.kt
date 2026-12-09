@@ -175,4 +175,45 @@ class TeacherRunnerTest {
         assertEquals(2, settingsRepo.settings.value.savedTokens.size)
         assertEquals("xai-second-2222", settingsRepo.apiKeyForToken(second.id))
     }
+
+    @Test
+    fun streamsTextIntoRunStateAndClearsWhenDone() = runTest {
+        sessions.save(newSession("s-stream", "Why is the sky blue?", 0))
+        val firstChunkSeen = CompletableDeferred<Unit>()
+        val releaseCompletion = CompletableDeferred<Unit>()
+        val streamingClient = object : ModelClient {
+            override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply =
+                ModelReply("Done.", emptyList())
+
+            override suspend fun completeStream(
+                prompt: PromptParts,
+                messages: List<LhMessage>,
+                tools: List<ToolSpec>,
+                onTextDelta: (String) -> Unit,
+            ): ModelReply {
+                onTextDelta("Rayleigh ")
+                onTextDelta("scattering")
+                firstChunkSeen.complete(Unit)
+                releaseCompletion.await()
+                return ModelReply("Rayleigh scattering", emptyList())
+            }
+        }
+        val runner = TeacherRunner(
+            sessions = sessions,
+            graph = graph,
+            settings = SettingsRepository(store, MemorySecrets("api_key_anthropic" to "key")),
+            clientFor = { _, _ -> streamingClient },
+            clock = { 1L },
+        )
+
+        runner.start("s-stream")
+        firstChunkSeen.await()
+        val midTurn = runner.states.first { it["s-stream"]?.streamingText == "Rayleigh scattering" }.getValue("s-stream")
+        assertTrue(midTurn.running)
+
+        releaseCompletion.complete(Unit)
+        val finished = runner.awaitIdle("s-stream").getValue("s-stream")
+        assertEquals("", finished.streamingText)
+        assertEquals(null, finished.error)
+    }
 }

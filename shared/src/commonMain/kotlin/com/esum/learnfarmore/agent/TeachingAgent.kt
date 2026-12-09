@@ -32,16 +32,27 @@ class TeachingAgent(
     private val maxStepQuestions: Int = DEFAULT_MAX_STEP_QUESTIONS,
 ) {
 
-    suspend fun run(initial: TeachingState, onUpdate: suspend (TeachingState) -> Unit): TeachingState {
+    suspend fun run(
+        initial: TeachingState,
+        onStreamDelta: (String) -> Unit = {},
+        onStreamReset: () -> Unit = {},
+        onUpdate: suspend (TeachingState) -> Unit,
+    ): TeachingState {
         var state = initial
         repeat(maxModelCalls) {
             if (state.session.status() != SessionStatus.NeedsTeacher) return state
             if (!state.session.isPractice() && state.session.lessonStage().stopsTeacher()) return state
-            val reply = client.complete(
-                prompt = TeachingPrompt.parts(state.session, state.graph),
-                messages = state.session.modelMessages(),
-                tools = TeachingPrompt.toolsFor(state.session),
-            )
+            onStreamReset()
+            val reply = try {
+                client.completeStream(
+                    prompt = TeachingPrompt.parts(state.session, state.graph),
+                    messages = state.session.modelMessages(),
+                    tools = TeachingPrompt.toolsFor(state.session),
+                    onTextDelta = onStreamDelta,
+                )
+            } finally {
+                onStreamReset()
+            }
             if (reply.text.isBlank() && reply.toolCalls.isEmpty()) {
                 throw ModelException("The model returned an empty reply.")
             }
