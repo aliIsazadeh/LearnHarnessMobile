@@ -53,6 +53,7 @@ import com.esum.learnfarmore.domain.KnowledgeGraph
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.StepCloseReason
 import com.esum.learnfarmore.domain.StepRun
+import com.esum.learnfarmore.ui.components.RichText
 import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
 
@@ -235,11 +236,12 @@ fun DebriefScene(
 
             // AI summary (or quiet skeleton / retry)
             when {
-                debrief != null -> Text(
+                debrief != null -> RichText(
                     text = debrief.summary,
                     style = MaterialTheme.typography.bodyLarge,
                     color = colors.onSurfaceVariant,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 debriefing -> Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -339,7 +341,7 @@ private fun DebriefPointRow(
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.onSurfaceVariant,
             )
-            Text(
+            RichText(
                 text = text,
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurface,

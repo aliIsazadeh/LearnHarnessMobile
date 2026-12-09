@@ -85,6 +85,7 @@ import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.StepRun
 import com.esum.learnfarmore.domain.StepStatus
+import com.esum.learnfarmore.ui.components.RichText
 import com.esum.learnfarmore.ui.lesson.DebriefScene
 import com.esum.learnfarmore.ui.lesson.LessonScene
 import com.esum.learnfarmore.ui.roadmap.RoadmapScene
@@ -654,7 +655,7 @@ internal fun TranscriptList(
         items(items, key = { it.key }) { item ->
             when (item) {
                 is TranscriptItem.Learner -> LearnerBubble(item.text)
-                is TranscriptItem.Teacher -> Text(
+                is TranscriptItem.Teacher -> RichText(
                     text = item.text,
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onBackground,
@@ -715,7 +716,7 @@ private fun PendingChatQuestionCard(question: Question) {
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.primary,
             )
-            Text(
+            RichText(
                 text = question.prompt,
                 style = MaterialTheme.typography.titleSmall,
                 color = colors.onSurface,

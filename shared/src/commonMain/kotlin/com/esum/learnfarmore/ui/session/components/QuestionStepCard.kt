@@ -53,6 +53,7 @@ import com.esum.learnfarmore.agent.displayOptions
 import com.esum.learnfarmore.agent.isCorrect
 import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.LearnerAnswer
+import com.esum.learnfarmore.ui.components.RichText
 import com.esum.learnfarmore.ui.session.AnswerFeedbackBanner
 import com.esum.learnfarmore.ui.session.answerFeedback
 import com.esum.learnfarmore.ui.session.confidenceLabel
@@ -65,7 +66,7 @@ fun TeacherExplanationBlock(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    Text(
+    RichText(
         text = text,
         style = MaterialTheme.typography.bodyLarge,
         color = colors.onBackground,
@@ -218,7 +219,7 @@ fun AnsweredQuestionCard(
             }
 
             // Question Prompt
-            Text(
+            RichText(
                 text = question.prompt,
                 style = MaterialTheme.typography.titleMedium,
                 color = colors.onSurface,
@@ -423,7 +424,7 @@ fun ActiveQuestionCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.primary,
             )
-            Text(
+            RichText(
                 text = question.prompt,
                 style = MaterialTheme.typography.titleMedium,
                 color = colors.onSurface,
