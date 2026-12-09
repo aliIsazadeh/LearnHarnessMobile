@@ -42,6 +42,7 @@ class SessionViewModel(
     data class UiState(
         val session: Session? = null,
         val running: Boolean = false,
+        val streamingText: String = "",
         val error: String? = null,
         val missingKey: Boolean = false,
         val debriefing: Boolean = false,
@@ -89,6 +90,7 @@ class SessionViewModel(
         UiState(
             session = session,
             running = run.running,
+            streamingText = if (run.running) run.streamingText else "",
             error = run.error,
             missingKey = run.missingKey,
             debriefing = run.debriefing,
@@ -109,6 +111,7 @@ class SessionViewModel(
         UiState(
             session = initialSession,
             running = teacher.states.value[sessionId]?.running == true,
+            streamingText = teacher.states.value[sessionId]?.takeIf { it.running }?.streamingText.orEmpty(),
             debriefing = teacher.states.value[sessionId]?.debriefing == true,
             debriefError = teacher.states.value[sessionId]?.debriefError,
             displayMode = initialMode,

@@ -17,6 +17,14 @@ import com.esum.learnfarmore.domain.SessionPhase
 import com.esum.learnfarmore.domain.StepRun
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -247,5 +255,51 @@ class SessionViewModelAndDualModeTest {
         val savedSession = updated.session ?: error("Expected session to stay present")
         assertTrue(savedSession.stepRuns.single().acknowledged)
         assertIs<LessonStage.Complete>(savedSession.lessonStage())
+    }
+
+    @Test
+    fun uiStateStreamsTextWhileRunningAndClearsWhenIdle() = runTest {
+        val channel = ByteChannel(autoFlush = true)
+        val engine = MockEngine {
+            respond(
+                content = channel,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "text/event-stream"),
+            )
+        }
+        val streamingContainer = AppContainer(
+            Path(SystemTemporaryDirectory, "lh-ui-stream-${Uuid.random()}").toString(),
+            MemorySecrets("api_key_anthropic" to "test-key"),
+            HttpClient(engine),
+        )
+        streamingContainer.sessions.save(newSession("s-stream", "Tides", 0L))
+
+        val vm = SessionViewModel("s-stream", streamingContainer)
+        val chunk1 = (
+            "event: content_block_start\n" +
+                """data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""" + "\n" +
+                "event: content_block_delta\n" +
+                """data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Streaming "}}""" + "\n\n"
+            ).encodeToByteArray()
+        channel.writeFully(chunk1)
+
+        val midState = vm.state.first { it.running && it.streamingText == "Streaming " }
+        assertTrue(midState.running)
+        assertEquals("Streaming ", midState.streamingText)
+
+        val chunk2 = (
+            "event: content_block_delta\n" +
+                """data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"live."}}""" + "\n" +
+                "event: message_stop\n" +
+                """data: {"type":"message_stop"}""" + "\n\n"
+            ).encodeToByteArray()
+        channel.writeFully(chunk2)
+        channel.close()
+
+        val doneState = vm.state.first { !it.running && it.session?.messages?.any { m -> m is LhMessage.Assistant } == true }
+        assertFalse(doneState.running)
+        assertEquals("", doneState.streamingText)
+        val assistant = doneState.session!!.messages.filterIsInstance<LhMessage.Assistant>().single()
+        assertEquals("Streaming live.", assistant.text)
     }
 }
