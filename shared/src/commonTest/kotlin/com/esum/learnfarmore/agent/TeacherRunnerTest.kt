@@ -3,6 +3,7 @@ package com.esum.learnfarmore.agent
 import com.esum.learnfarmore.data.GraphRepository
 import com.esum.learnfarmore.data.JsonFileStore
 import com.esum.learnfarmore.data.ProviderKind
+import com.esum.learnfarmore.data.ProviderSettings
 import com.esum.learnfarmore.data.SecretStore
 import com.esum.learnfarmore.data.SessionRepository
 import com.esum.learnfarmore.data.SettingsRepository
@@ -11,6 +12,7 @@ import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.SessionPhase
 import com.esum.learnfarmore.domain.SessionUsage
+import com.esum.learnfarmore.domain.StepRun
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
 import kotlinx.coroutines.CompletableDeferred
@@ -275,5 +277,193 @@ class TeacherRunnerTest {
             ),
             afterRetry.usage,
         )
+    }
+
+    @Test
+    fun streamsTextIntoRunStateAndClearsWhenDone() = runTest {
+        sessions.save(newSession("s-stream", "Why is the sky blue?", 0))
+        val firstChunkSeen = CompletableDeferred<Unit>()
+        val releaseCompletion = CompletableDeferred<Unit>()
+        val streamingClient = object : ModelClient {
+            override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply =
+                ModelReply("Done.", emptyList())
+
+            override suspend fun completeStream(
+                prompt: PromptParts,
+                messages: List<LhMessage>,
+                tools: List<ToolSpec>,
+                onTextDelta: (String) -> Unit,
+            ): ModelReply {
+                onTextDelta("Rayleigh ")
+                onTextDelta("scattering")
+                firstChunkSeen.complete(Unit)
+                releaseCompletion.await()
+                return ModelReply("Rayleigh scattering", emptyList())
+            }
+        }
+        val runner = TeacherRunner(
+            sessions = sessions,
+            graph = graph,
+            settings = SettingsRepository(store, MemorySecrets("api_key_anthropic" to "key")),
+            clientFor = { _, _ -> streamingClient },
+            clock = { 1L },
+        )
+
+        runner.start("s-stream")
+        firstChunkSeen.await()
+        val midTurn = runner.states.first { it["s-stream"]?.streamingText == "Rayleigh scattering" }.getValue("s-stream")
+        assertTrue(midTurn.running)
+
+        releaseCompletion.complete(Unit)
+        val finished = runner.awaitIdle("s-stream").getValue("s-stream")
+        assertEquals("", finished.streamingText)
+        assertEquals(null, finished.error)
+    }
+
+    @Test
+    fun routesBackgroundTasksToFastModelWhenConfigured() = runTest {
+        val settingsRepo = SettingsRepository(store, MemorySecrets())
+        settingsRepo.addToken(
+            provider = ProviderKind.ANTHROPIC,
+            apiKey = "sk-ant-key",
+            model = "claude-sonnet-4-5",
+            fastModel = "claude-haiku-4-5",
+        )
+        val createdModels = mutableListOf<String>()
+        val callsByRole = mutableListOf<Pair<String, String>>() // (model, role)
+
+        val runner = TeacherRunner(
+            sessions = sessions,
+            graph = graph,
+            settings = settingsRepo,
+            clientFor = { settings, _ ->
+                createdModels += settings.model
+                val model = settings.model
+                object : ModelClient {
+                    override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+                        return when {
+                            tools.any { it.name == TeacherTools.RECORD_PROPOSITION } -> {
+                                callsByRole += model to "extract"
+                                ModelReply(
+                                    "",
+                                    listOf(ToolCall("rec1", TeacherTools.RECORD_PROPOSITION, buildJsonObject { put("statement", "Extracted fact") }))
+                                )
+                            }
+                            tools.any { it.name == TeacherTools.RECORD_STEP_DEBRIEF } -> {
+                                callsByRole += model to "debrief"
+                                ModelReply(
+                                    "",
+                                    listOf(
+                                        ToolCall(
+                                            "deb1",
+                                            TeacherTools.RECORD_STEP_DEBRIEF,
+                                            buildJsonObject {
+                                                put("debrief", "Nice step.")
+                                                put("knowledge", "solid")
+                                            },
+                                        ),
+                                    ),
+                                )
+                            }
+                            tools.isEmpty() -> {
+                                callsByRole += model to "compact"
+                                ModelReply("Compacted summary.", emptyList())
+                            }
+                            else -> {
+                                callsByRole += model to "teach"
+                                ModelReply(
+                                    "Step complete.",
+                                    listOf(
+                                        ToolCall(
+                                            "done1",
+                                            TeacherTools.SET_STEP_STATUS,
+                                            buildJsonObject {
+                                                put("step_id", "s1")
+                                                put("status", "done")
+                                            },
+                                        ),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            clock = { 10L },
+        )
+
+        val openRun = StepRun(
+            stepId = "s1",
+            attempt = 1,
+            fromMessage = 1,
+            toMessage = null,
+            startedAt = 1L,
+        )
+        val paddingMessages = (1..10).map { LhMessage.User("Prior turn $it") }
+        val session = Session(
+            id = "s-fast",
+            goal = "Tides",
+            createdAt = 0L,
+            updatedAt = 0L,
+            phase = SessionPhase.TEACHING,
+            messages = paddingMessages + listOf(
+                LhMessage.Assistant("", listOf(ToolCall("q1", TeacherTools.ASK_QUESTION, buildJsonObject { put("prompt", "Why?"); put("purpose", "check") }))),
+                LhMessage.ToolResult("q1", """{"answer":"Moon gravity","confidence":"CONFIDENT"}"""),
+            ),
+            plan = listOf(PlanStep("s1", "Step 1", status = StepStatus.ACTIVE)),
+            stepRuns = listOf(openRun),
+            lastInputTokens = 300_000,
+        )
+        sessions.save(session)
+
+        runner.start("s-fast")
+        runner.states.first { s ->
+            val st = s["s-fast"]
+            st != null && !st.running && !st.debriefing
+        }
+
+        assertEquals(listOf("claude-sonnet-4-5", "claude-haiku-4-5"), createdModels)
+        assertTrue(("claude-haiku-4-5" to "compact") in callsByRole)
+        assertTrue(("claude-sonnet-4-5" to "teach") in callsByRole)
+        assertTrue(("claude-haiku-4-5" to "extract") in callsByRole)
+        assertTrue(("claude-haiku-4-5" to "debrief") in callsByRole)
+
+        // retryDebrief should also route to fastModel.
+        callsByRole.clear()
+        createdModels.clear()
+        val runWithoutDebrief = sessions.get("s-fast")!!.stepRuns.single().copy(debrief = null)
+        runner.retryDebrief("s-fast", runWithoutDebrief)
+        runner.states.first { it["s-fast"]?.debriefing == false && callsByRole.isNotEmpty() }
+        assertEquals(listOf("claude-haiku-4-5"), createdModels)
+        assertEquals(listOf("claude-haiku-4-5" to "debrief"), callsByRole)
+    }
+
+    @Test
+    fun createsOnlyOneClientWhenFastModelIsBlank() = runTest {
+        val settingsRepo = SettingsRepository(store, MemorySecrets())
+        settingsRepo.addToken(
+            provider = ProviderKind.ANTHROPIC,
+            apiKey = "sk-ant-key",
+            model = "claude-sonnet-4-5",
+            fastModel = "",
+        )
+        var clientCreations = 0
+        val runner = TeacherRunner(
+            sessions = sessions,
+            graph = graph,
+            settings = settingsRepo,
+            clientFor = { _, _ ->
+                clientCreations++
+                client
+            },
+            clock = { 1L },
+        )
+        sessions.save(finishedSession("s-single"))
+
+        runner.start("s-single")
+        runner.awaitIdle("s-single")
+        graph.graph.first { it.propositions.isNotEmpty() }
+
+        assertEquals(1, clientCreations)
     }
 }

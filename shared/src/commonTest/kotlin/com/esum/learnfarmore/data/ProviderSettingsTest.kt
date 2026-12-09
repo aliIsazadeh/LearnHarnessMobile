@@ -224,4 +224,58 @@ class ProviderSettingsTest {
         assertEquals(ThemeMode.LIGHT, reloaded.settings.value.themeMode)
         assertEquals(FontSizePreset.LARGE, reloaded.settings.value.fontSize)
     }
+
+    @Test
+    fun backgroundModelFallsBackToPrimaryWhenBlankOrWhitespace() {
+        assertEquals("claude-sonnet-4-5", ProviderSettings(ProviderKind.ANTHROPIC, "claude-sonnet-4-5", "").backgroundModel())
+        assertEquals(
+            "claude-sonnet-4-5",
+            ProviderSettings(ProviderKind.ANTHROPIC, "claude-sonnet-4-5", "", fastModel = "   ").backgroundModel(),
+        )
+        assertEquals(
+            "claude-haiku-4-5",
+            ProviderSettings(ProviderKind.ANTHROPIC, "claude-sonnet-4-5", "", fastModel = "  claude-haiku-4-5  ").backgroundModel(),
+        )
+    }
+
+    @Test
+    fun fastModelPersistsPerTokenAndDeserializesFromLegacyJson() = runTest {
+        val secrets = MemorySecrets()
+        val (store, repo) = newRepo(secrets)
+
+        val t1 = repo.addToken(
+            provider = ProviderKind.ANTHROPIC,
+            apiKey = "sk-ant-11111111",
+            label = "Claude",
+            model = "claude-sonnet-4-5",
+            fastModel = "claude-haiku-4-5",
+        )
+        val t2 = repo.addToken(
+            provider = ProviderKind.OPENAI_COMPATIBLE,
+            apiKey = "sk-or-22222222",
+            label = "OpenAI",
+            model = "gpt-5",
+            fastModel = "gpt-4o-mini",
+        )
+
+        assertEquals("gpt-4o-mini", repo.settings.value.fastModel)
+        assertEquals("gpt-4o-mini", repo.settings.value.backgroundModel())
+
+        repo.selectToken(t1.id)
+        assertEquals("claude-haiku-4-5", repo.settings.value.fastModel)
+
+        repo.save(repo.settings.value.copy(fastModel = "claude-haiku-next"), apiKey = null)
+        assertEquals("claude-haiku-next", repo.settings.value.fastModel)
+        assertEquals("claude-haiku-next", repo.settings.value.savedTokens.first { it.id == t1.id }.fastModel)
+
+        repo.removeToken(t1.id)
+        assertEquals(t2.id, repo.settings.value.activeTokenId)
+        assertEquals("gpt-4o-mini", repo.settings.value.fastModel)
+
+        // Legacy JSON without fastModel field deserializes with empty fastModel.
+        val legacyJson = """{"provider":"ANTHROPIC","model":"claude-sonnet-4-5","baseUrl":""}"""
+        val decoded = Json { ignoreUnknownKeys = true }.decodeFromString(ProviderSettings.serializer(), legacyJson)
+        assertEquals("", decoded.fastModel)
+        assertEquals("claude-sonnet-4-5", decoded.backgroundModel())
+    }
 }

@@ -93,6 +93,7 @@ import com.esum.learnfarmore.ui.session.components.ErrorPanel
 import com.esum.learnfarmore.ui.session.components.GraphAddedBanner
 import com.esum.learnfarmore.ui.session.components.SessionCardList
 import com.esum.learnfarmore.ui.session.components.SessionModeSwitch
+import com.esum.learnfarmore.ui.session.components.StreamingTeacherBlock
 import com.esum.learnfarmore.ui.session.components.ThinkingCard
 import kotlin.math.roundToInt
 
@@ -308,43 +309,48 @@ private fun ClassicSessionScaffold(
                                 items = items,
                                 expandedAnsweredIds = state.expandedAnsweredIds,
                                 onToggleAnsweredExpanded = viewModel::toggleAnsweredExpanded,
+                                running = state.running,
+                                streamingText = state.streamingText,
                                 nestedScrollConnection = headerScrollConnection,
                                 modifier = Modifier.weight(1f),
                             )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                                when {
-                                    state.running -> ThinkingCard()
-                                    error != null -> ErrorPanel(
-                                        message = error,
-                                        missingKey = state.missingKey,
-                                        onRetry = viewModel::retry,
-                                        onOpenSettings = onOpenSettings,
-                                    )
-                                    status is SessionStatus.AwaitingAnswer -> AnswerDock(
-                                        question = status.question,
-                                        draftQuestionId = state.draftQuestionId,
-                                        draftAnswer = state.draftAnswer,
-                                        draftThinking = state.draftThinking,
-                                        draftConfidence = state.draftConfidence,
-                                        onAnswerChange = { value ->
-                                            viewModel.setDraftAnswer(status.question.callId, value)
-                                        },
-                                        onThinkingChange = { value ->
-                                            viewModel.setDraftThinking(status.question.callId, value)
-                                        },
-                                        onConfidenceSelect = { value ->
-                                            viewModel.setDraftConfidence(status.question.callId, value)
-                                        },
-                                        onSubmit = { viewModel.submitDraftAnswer(status.question) },
-                                    )
-                                    status is SessionStatus.AwaitingLearner -> Composer(
-                                        text = state.composerText,
-                                        onTextChange = viewModel::setComposerText,
-                                        onSend = viewModel::sendComposerMessage,
-                                    )
-                                    showRoadmapAction -> BackToRoadmapButton(onClick = onBackToRoadmap)
-                                    else -> ContinueButton(onClick = viewModel::retry)
+                            val showDock = !(state.running && state.streamingText.isNotBlank())
+                            if (showDock) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                                    when {
+                                        state.running -> ThinkingCard()
+                                        error != null -> ErrorPanel(
+                                            message = error,
+                                            missingKey = state.missingKey,
+                                            onRetry = viewModel::retry,
+                                            onOpenSettings = onOpenSettings,
+                                        )
+                                        status is SessionStatus.AwaitingAnswer -> AnswerDock(
+                                            question = status.question,
+                                            draftQuestionId = state.draftQuestionId,
+                                            draftAnswer = state.draftAnswer,
+                                            draftThinking = state.draftThinking,
+                                            draftConfidence = state.draftConfidence,
+                                            onAnswerChange = { value ->
+                                                viewModel.setDraftAnswer(status.question.callId, value)
+                                            },
+                                            onThinkingChange = { value ->
+                                                viewModel.setDraftThinking(status.question.callId, value)
+                                            },
+                                            onConfidenceSelect = { value ->
+                                                viewModel.setDraftConfidence(status.question.callId, value)
+                                            },
+                                            onSubmit = { viewModel.submitDraftAnswer(status.question) },
+                                        )
+                                        status is SessionStatus.AwaitingLearner -> Composer(
+                                            text = state.composerText,
+                                            onTextChange = viewModel::setComposerText,
+                                            onSend = viewModel::sendComposerMessage,
+                                        )
+                                        showRoadmapAction -> BackToRoadmapButton(onClick = onBackToRoadmap)
+                                        else -> ContinueButton(onClick = viewModel::retry)
+                                    }
                                 }
                             }
                         }
@@ -355,6 +361,7 @@ private fun ClassicSessionScaffold(
                             SessionCardList(
                                 items = items,
                                 running = state.running,
+                                streamingText = state.streamingText,
                                 error = error,
                                 missingKey = state.missingKey,
                                 draftQuestionId = state.draftQuestionId,
@@ -636,12 +643,16 @@ internal fun TranscriptList(
     items: List<TranscriptItem>,
     expandedAnsweredIds: Set<String>,
     onToggleAnsweredExpanded: (String) -> Unit,
+    running: Boolean = false,
+    streamingText: String = "",
     nestedScrollConnection: NestedScrollConnection? = null,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(items.size) {
-        if (items.isNotEmpty()) listState.animateScrollToItem(items.lastIndex)
+    val hasStreaming = running && streamingText.isNotBlank()
+    val totalCount = items.size + if (hasStreaming) 1 else 0
+    LaunchedEffect(items.size, hasStreaming, streamingText.length) {
+        if (totalCount > 0) listState.animateScrollToItem(totalCount - 1)
     }
     LazyColumn(
         modifier = modifier
@@ -673,6 +684,11 @@ internal fun TranscriptList(
                     }
                 }
                 is TranscriptItem.Recorded -> GraphAddedBanner(item.statement)
+            }
+        }
+        if (hasStreaming) {
+            item(key = "streaming-teacher") {
+                StreamingTeacherBlock(streamingText)
             }
         }
     }

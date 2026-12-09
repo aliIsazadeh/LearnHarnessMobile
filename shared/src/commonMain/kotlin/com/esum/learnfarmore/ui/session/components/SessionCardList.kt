@@ -1,5 +1,10 @@
 package com.esum.learnfarmore.ui.session.components
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,10 +33,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.esum.learnfarmore.agent.Question
 import com.esum.learnfarmore.domain.Confidence
@@ -41,6 +50,7 @@ import com.esum.learnfarmore.ui.session.TranscriptItem
 fun SessionCardList(
     items: List<TranscriptItem>,
     running: Boolean,
+    streamingText: String = "",
     error: String?,
     missingKey: Boolean,
     draftQuestionId: String?,
@@ -62,7 +72,7 @@ fun SessionCardList(
     val hasFooter = running || error != null
     val totalCount = items.size + if (hasFooter) 1 else 0
 
-    LaunchedEffect(items.size, running, error) {
+    LaunchedEffect(items.size, running, error, streamingText.length) {
         if (totalCount > 0) {
             listState.animateScrollToItem(totalCount - 1)
         }
@@ -107,8 +117,14 @@ fun SessionCardList(
             }
         }
         if (running) {
-            item(key = "inline-thinking") {
-                ThinkingCard()
+            if (streamingText.isNotBlank()) {
+                item(key = "inline-streaming") {
+                    StreamingTeacherBlock(streamingText)
+                }
+            } else {
+                item(key = "inline-thinking") {
+                    ThinkingCard()
+                }
             }
         } else if (error != null) {
             item(key = "inline-error") {
@@ -121,6 +137,37 @@ fun SessionCardList(
             }
         }
     }
+}
+
+@Composable
+fun StreamingTeacherBlock(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val transition = rememberInfiniteTransition(label = "StreamingCursor")
+    val cursorAlpha by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(550),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "StreamingCursorAlpha",
+    )
+    Text(
+        text = buildAnnotatedString {
+            append(text)
+            withStyle(SpanStyle(color = colors.primary.copy(alpha = cursorAlpha))) {
+                append(" ▍")
+            }
+        },
+        style = MaterialTheme.typography.bodyLarge,
+        color = colors.onBackground,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    )
 }
 
 @Composable

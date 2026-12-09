@@ -37,6 +37,7 @@ class TeacherRunner(
         val turnId: Long = 0,
         val debriefing: Boolean = false,
         val debriefError: String? = null,
+        val streamingText: String = "",
     )
 
     private val _states = MutableStateFlow<Map<String, RunState>>(emptyMap())
@@ -78,7 +79,8 @@ class TeacherRunner(
                         debriefError = "Add your API key in Settings to generate the summary."
                         return@withLock
                     }
-                    val client = clientFor(provider, apiKey)
+                    val bgModel = provider.backgroundModel()
+                    val client = clientFor(provider.copy(model = bgModel), apiKey)
                     val stats = stepStats(session.gradedAnswersInRun(run, json))
                     val result = StepDebriefer(client).debrief(session, run, stats)
                     sessions.get(sessionId)?.let { latest ->
@@ -96,7 +98,9 @@ class TeacherRunner(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                debriefError = friendlyError(e).message
+                val baseMsg = friendlyError(e).message
+                val bgModel = settings.settings.value.backgroundModel()
+                debriefError = if (bgModel != settings.settings.value.model) "$baseMsg ($bgModel)" else baseMsg
             } finally {
                 _states.update { current ->
                     if (current[sessionId]?.turnId == turnId) {
@@ -130,6 +134,26 @@ class TeacherRunner(
                 result = turnLock.withLock {
                     teach(
                         sessionId = sessionId,
+                        onStreamDelta = { delta ->
+                            _states.update { current ->
+                                val prev = current[sessionId]
+                                if (prev?.turnId == turnId && prev.running) {
+                                    current + (sessionId to prev.copy(streamingText = prev.streamingText + delta))
+                                } else {
+                                    current
+                                }
+                            }
+                        },
+                        onStreamReset = {
+                            _states.update { current ->
+                                val prev = current[sessionId]
+                                if (prev?.turnId == turnId && prev.streamingText.isNotEmpty()) {
+                                    current + (sessionId to prev.copy(streamingText = ""))
+                                } else {
+                                    current
+                                }
+                            }
+                        },
                         onTeacherDone = { pendingDebrief ->
                             _states.update { current ->
                                 if (current[sessionId]?.turnId == turnId) {
@@ -155,16 +179,27 @@ class TeacherRunner(
     }
 
     /** [onTeacherDone] lets the learner answer or open debrief while extraction and debriefing run. */
-    private suspend fun teach(sessionId: String, onTeacherDone: (pendingDebrief: Boolean) -> Unit): RunState {
+    private suspend fun teach(
+        sessionId: String,
+        onStreamDelta: (String) -> Unit,
+        onStreamReset: () -> Unit,
+        onTeacherDone: (pendingDebrief: Boolean) -> Unit,
+    ): RunState {
         var session = sessions.get(sessionId) ?: return RunState()
         val provider = settings.settings.value
         val apiKey = settings.activeApiKey().orEmpty()
         if (apiKey.isBlank() && provider.requiresApiKey()) {
             return RunState(error = "Add your API key in Settings to start teaching.", missingKey = true)
         }
-        val client = clientFor(provider, apiKey)
+        val teacherClient = clientFor(provider, apiKey)
+        val bgModel = provider.backgroundModel()
+        val backgroundClient = if (bgModel == provider.model) {
+            teacherClient
+        } else {
+            clientFor(provider.copy(model = bgModel), apiKey)
+        }
         val labels = sessions.sessions.value.associate { it.id to it.goal }
-        val compactor = ContextCompactor(client, clock)
+        val compactor = ContextCompactor(backgroundClient, clock)
         val beforeCompact = session
         session = compactor.compactIfNeeded(session, provider.provider, provider.model)
         if (session != beforeCompact) {
@@ -172,14 +207,24 @@ class TeacherRunner(
             session = sessions.get(sessionId) ?: session
         }
 
-        val turn = runTeacher(session, client, labels, provider.probeLimit, overflowRetry = true, compactor, provider)
+        val turn = runTeacher(
+            session = session,
+            client = teacherClient,
+            labels = labels,
+            maxProbes = provider.probeLimit,
+            overflowRetry = true,
+            compactor = compactor,
+            provider = provider,
+            onStreamDelta = onStreamDelta,
+            onStreamReset = onStreamReset,
+        )
         val closedRun = turn.session.stepRuns.lastOrNull { it.toMessage != null && it.debrief == null }
         onTeacherDone(closedRun != null)
 
         var addedIds = emptyList<String>()
         if (turn.session.needsExtraction()) {
             val beforeIds = turn.graph.propositions.mapTo(HashSet()) { it.id }
-            val extraction = GraphExtractor(client, clock).extract(turn.session, turn.graph)
+            val extraction = GraphExtractor(backgroundClient, clock).extract(turn.session, turn.graph)
             val extracted = extraction.graph
             if (extracted != turn.graph) {
                 addedIds = extracted.propositions.map { it.id }.filter { it !in beforeIds }
@@ -211,7 +256,7 @@ class TeacherRunner(
         var debriefError: String? = null
         if (closedRun != null) {
             val stats = stepStats(turn.session.gradedAnswersInRun(closedRun, json))
-            val debriefResult = runCatching { StepDebriefer(client).debrief(turn.session, closedRun, stats) }
+            val debriefResult = runCatching { StepDebriefer(backgroundClient).debrief(turn.session, closedRun, stats) }
             debriefResult.fold(
                 onSuccess = { res ->
                     sessions.get(sessionId)?.let { latest ->
@@ -228,7 +273,8 @@ class TeacherRunner(
                 },
                 onFailure = { err ->
                     if (err is CancellationException) throw err
-                    debriefError = friendlyError(err).message
+                    val baseMsg = friendlyError(err).message
+                    debriefError = if (bgModel != provider.model) "$baseMsg ($bgModel)" else baseMsg
                 },
             )
         }
@@ -243,10 +289,16 @@ class TeacherRunner(
         overflowRetry: Boolean,
         compactor: ContextCompactor,
         provider: ProviderSettings,
+        onStreamDelta: (String) -> Unit,
+        onStreamReset: () -> Unit,
     ): TeachingState {
         return try {
             TeachingAgent(client, clock, maxProbes = maxProbes)
-                .run(TeachingState(session, graph.graph.value, labels)) { update ->
+                .run(
+                    initial = TeachingState(session, graph.graph.value, labels),
+                    onStreamDelta = onStreamDelta,
+                    onStreamReset = onStreamReset,
+                ) { update ->
                     sessions.save(update.session)
                 }
         } catch (e: Exception) {
@@ -265,7 +317,17 @@ class TeacherRunner(
                 throw e
             }
             sessions.save(compacted)
-            runTeacher(compacted, client, labels, maxProbes, overflowRetry = false, compactor, provider)
+            runTeacher(
+                session = compacted,
+                client = client,
+                labels = labels,
+                maxProbes = maxProbes,
+                overflowRetry = false,
+                compactor = compactor,
+                provider = provider,
+                onStreamDelta = onStreamDelta,
+                onStreamReset = onStreamReset,
+            )
         }
     }
 }

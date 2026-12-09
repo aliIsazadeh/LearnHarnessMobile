@@ -235,6 +235,18 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
                 )
                 OutlinedTextField(
+                    value = state.fastModel,
+                    onValueChange = viewModel::setFastModel,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Fast model (optional)") },
+                    placeholder = { Text(fastModelPlaceholder(state.provider)) },
+                    supportingText = {
+                        Text("Used for debriefs, knowledge extraction, and compaction. Leave blank to use the main model.")
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
+                )
+                OutlinedTextField(
                     value = state.baseUrl,
                     onValueChange = viewModel::setBaseUrl,
                     modifier = Modifier.fillMaxWidth(),
@@ -878,6 +890,12 @@ internal fun providerLabel(provider: ProviderKind): String = when (provider) {
     ProviderKind.ANTHROPIC -> "Anthropic"
     ProviderKind.OPENAI_COMPATIBLE -> "OpenAI-compatible"
     ProviderKind.GROK -> "Grok"
+}
+
+internal fun fastModelPlaceholder(provider: ProviderKind): String = when (provider) {
+    ProviderKind.ANTHROPIC -> "claude-haiku-4-5"
+    ProviderKind.OPENAI_COMPATIBLE -> "gpt-4o-mini"
+    ProviderKind.GROK -> "grok-3-mini"
 }
 
 internal fun endpointHint(provider: ProviderKind): String = when (provider) {

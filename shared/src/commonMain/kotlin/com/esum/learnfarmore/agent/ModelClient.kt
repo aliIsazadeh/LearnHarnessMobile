@@ -79,6 +79,13 @@ fun friendlyError(e: Throwable): FriendlyError {
 
 interface ModelClient {
     suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply
+
+    suspend fun completeStream(
+        prompt: PromptParts,
+        messages: List<LhMessage>,
+        tools: List<ToolSpec>,
+        onTextDelta: (String) -> Unit,
+    ): ModelReply = complete(prompt, messages, tools)
 }
 
 /** Providers reject assistant turns with no content; older sessions may still contain them. */

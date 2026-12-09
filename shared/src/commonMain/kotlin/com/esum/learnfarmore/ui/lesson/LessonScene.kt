@@ -189,35 +189,40 @@ fun LessonScene(
                                 items = items,
                                 expandedAnsweredIds = state.expandedAnsweredIds,
                                 onToggleAnsweredExpanded = onToggleAnsweredExpanded,
+                                running = state.running,
+                                streamingText = state.streamingText,
                                 modifier = Modifier.weight(1f),
                             )
-                            HorizontalDivider(color = colors.outlineVariant)
-                            Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                                when {
-                                    state.running -> ThinkingCard()
-                                    state.error != null -> ErrorPanel(
-                                        message = state.error,
-                                        missingKey = state.missingKey,
-                                        onRetry = onRetry,
-                                        onOpenSettings = onOpenSettings,
-                                    )
-                                    status is SessionStatus.AwaitingAnswer -> AnswerDock(
-                                        question = status.question,
-                                        draftQuestionId = state.draftQuestionId,
-                                        draftAnswer = state.draftAnswer,
-                                        draftThinking = state.draftThinking,
-                                        draftConfidence = state.draftConfidence,
-                                        onAnswerChange = { value -> onAnswerChange(status.question.callId, value) },
-                                        onThinkingChange = { value -> onThinkingChange(status.question.callId, value) },
-                                        onConfidenceSelect = { value -> onConfidenceSelect(status.question.callId, value) },
-                                        onSubmit = { onSubmitAnswer(status.question) },
-                                    )
-                                    status is SessionStatus.AwaitingLearner -> Composer(
-                                        text = state.composerText,
-                                        onTextChange = onComposerTextChange,
-                                        onSend = onSendComposerMessage,
-                                    )
-                                    else -> ContinueButton(onClick = onRetry)
+                            val showDock = !(state.running && state.streamingText.isNotBlank())
+                            if (showDock) {
+                                HorizontalDivider(color = colors.outlineVariant)
+                                Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                                    when {
+                                        state.running -> ThinkingCard()
+                                        state.error != null -> ErrorPanel(
+                                            message = state.error,
+                                            missingKey = state.missingKey,
+                                            onRetry = onRetry,
+                                            onOpenSettings = onOpenSettings,
+                                        )
+                                        status is SessionStatus.AwaitingAnswer -> AnswerDock(
+                                            question = status.question,
+                                            draftQuestionId = state.draftQuestionId,
+                                            draftAnswer = state.draftAnswer,
+                                            draftThinking = state.draftThinking,
+                                            draftConfidence = state.draftConfidence,
+                                            onAnswerChange = { value -> onAnswerChange(status.question.callId, value) },
+                                            onThinkingChange = { value -> onThinkingChange(status.question.callId, value) },
+                                            onConfidenceSelect = { value -> onConfidenceSelect(status.question.callId, value) },
+                                            onSubmit = { onSubmitAnswer(status.question) },
+                                        )
+                                        status is SessionStatus.AwaitingLearner -> Composer(
+                                            text = state.composerText,
+                                            onTextChange = onComposerTextChange,
+                                            onSend = onSendComposerMessage,
+                                        )
+                                        else -> ContinueButton(onClick = onRetry)
+                                    }
                                 }
                             }
                         }
@@ -228,6 +233,7 @@ fun LessonScene(
                             SessionCardList(
                                 items = items,
                                 running = state.running,
+                                streamingText = state.streamingText,
                                 error = state.error,
                                 missingKey = state.missingKey,
                                 draftQuestionId = state.draftQuestionId,
