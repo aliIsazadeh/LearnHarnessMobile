@@ -222,4 +222,37 @@ class SettingsViewModelTest {
         assertEquals(ThemeStyle.DIGITAL_ART, container.settings.settings.value.themeStyle)
         assertEquals(NormalAccentColor.OCEAN_SLATE, container.settings.settings.value.normalAccentColor)
     }
+
+    @Test
+    fun fastModelSavesWithTokensRestoresOnSelectAndClearsOnProviderSwitch() = runTest {
+        val vm = SettingsViewModel(container)
+
+        vm.setFastModel("claude-haiku-4-5")
+        vm.setApiKey("sk-ant-11112222")
+        vm.setTokenLabel("Work Claude")
+        vm.addToken()
+        val afterFirst = vm.state.first { it.savedTokens.size == 1 }
+        assertEquals("claude-haiku-4-5", afterFirst.fastModel)
+        assertEquals("claude-haiku-4-5", container.settings.settings.value.fastModel)
+        val claudeId = afterFirst.activeTokenId!!
+
+        // Switching provider clears fastModel draft so another provider's fast model isn't carried over.
+        vm.setProvider(ProviderKind.OPENAI_COMPATIBLE)
+        assertEquals("", vm.state.value.fastModel)
+
+        vm.setFastModel("gpt-4o-mini")
+        vm.setApiKey("sk-openai-33334444")
+        vm.addToken()
+        val afterSecond = vm.state.first { it.savedTokens.size == 2 }
+        assertEquals("gpt-4o-mini", afterSecond.fastModel)
+
+        vm.selectToken(claudeId)
+        val afterSelect = vm.state.first { it.activeTokenId == claudeId }
+        assertEquals("claude-haiku-4-5", afterSelect.fastModel)
+
+        vm.setFastModel("  claude-haiku-updated  ")
+        vm.save()
+        vm.state.first { it.statusMessage == "Settings saved" }
+        assertEquals("claude-haiku-updated", container.settings.settings.value.fastModel)
+    }
 }

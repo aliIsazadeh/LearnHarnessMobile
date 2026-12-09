@@ -79,7 +79,8 @@ class TeacherRunner(
                         debriefError = "Add your API key in Settings to generate the summary."
                         return@withLock
                     }
-                    val client = clientFor(provider, apiKey)
+                    val bgModel = provider.backgroundModel()
+                    val client = clientFor(provider.copy(model = bgModel), apiKey)
                     val stats = stepStats(session.gradedAnswersInRun(run, json))
                     val result = StepDebriefer(client).debrief(session, run, stats)
                     if (result != null) {
@@ -93,7 +94,9 @@ class TeacherRunner(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                debriefError = friendlyError(e).message
+                val baseMsg = friendlyError(e).message
+                val bgModel = settings.settings.value.backgroundModel()
+                debriefError = if (bgModel != settings.settings.value.model) "$baseMsg ($bgModel)" else baseMsg
             } finally {
                 _states.update { current ->
                     if (current[sessionId]?.turnId == turnId) {
@@ -184,9 +187,15 @@ class TeacherRunner(
         if (apiKey.isBlank() && provider.requiresApiKey()) {
             return RunState(error = "Add your API key in Settings to start teaching.", missingKey = true)
         }
-        val client = clientFor(provider, apiKey)
+        val teacherClient = clientFor(provider, apiKey)
+        val bgModel = provider.backgroundModel()
+        val backgroundClient = if (bgModel == provider.model) {
+            teacherClient
+        } else {
+            clientFor(provider.copy(model = bgModel), apiKey)
+        }
         val labels = sessions.sessions.value.associate { it.id to it.goal }
-        val compactor = ContextCompactor(client, clock)
+        val compactor = ContextCompactor(backgroundClient, clock)
         val beforeCompact = session
         session = compactor.compactIfNeeded(session, provider.provider, provider.model)
         if (session != beforeCompact) {
@@ -196,7 +205,7 @@ class TeacherRunner(
 
         val turn = runTeacher(
             session = session,
-            client = client,
+            client = teacherClient,
             labels = labels,
             maxProbes = provider.probeLimit,
             overflowRetry = true,
@@ -211,7 +220,7 @@ class TeacherRunner(
         var addedIds = emptyList<String>()
         if (turn.session.needsExtraction()) {
             val beforeIds = turn.graph.propositions.mapTo(HashSet()) { it.id }
-            val extracted = GraphExtractor(client, clock).extract(turn.session, turn.graph)
+            val extracted = GraphExtractor(backgroundClient, clock).extract(turn.session, turn.graph)
             if (extracted != turn.graph) {
                 addedIds = extracted.propositions.map { it.id }.filter { it !in beforeIds }
                 graph.save(extracted)
@@ -239,7 +248,7 @@ class TeacherRunner(
         var debriefError: String? = null
         if (closedRun != null) {
             val stats = stepStats(turn.session.gradedAnswersInRun(closedRun, json))
-            val debriefResult = runCatching { StepDebriefer(client).debrief(turn.session, closedRun, stats) }
+            val debriefResult = runCatching { StepDebriefer(backgroundClient).debrief(turn.session, closedRun, stats) }
             debriefResult.fold(
                 onSuccess = { res ->
                     if (res != null) {
@@ -252,7 +261,8 @@ class TeacherRunner(
                 },
                 onFailure = { err ->
                     if (err is CancellationException) throw err
-                    debriefError = friendlyError(err).message
+                    val baseMsg = friendlyError(err).message
+                    debriefError = if (bgModel != provider.model) "$baseMsg ($bgModel)" else baseMsg
                 },
             )
         }
