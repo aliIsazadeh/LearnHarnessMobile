@@ -233,9 +233,14 @@ class TeacherRunner(
         provider: ProviderSettings,
     ): TeachingState {
         return try {
-            TeachingAgent(client, clock, maxProbes = maxProbes)
-                .run(TeachingState(session, graph.graph.value, labels)) { update ->
+            var lastSavedGraph = graph.graph.value
+            TeachingAgent(client, clock, maxProbes = maxProbes, json = json)
+                .run(TeachingState(session, lastSavedGraph, labels)) { update ->
                     sessions.save(update.session)
+                    if (update.graph != lastSavedGraph) {
+                        graph.save(update.graph)
+                        lastSavedGraph = update.graph
+                    }
                 }
         } catch (e: Exception) {
             if (!overflowRetry || !ContextCompactor.isContextOverflow(e)) throw e
