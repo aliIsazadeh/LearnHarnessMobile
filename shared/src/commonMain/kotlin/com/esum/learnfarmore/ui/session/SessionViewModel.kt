@@ -3,9 +3,13 @@ package com.esum.learnfarmore.ui.session
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.esum.learnfarmore.AppContainer
+import com.esum.learnfarmore.agent.ModelClient
 import com.esum.learnfarmore.agent.Question
 import com.esum.learnfarmore.agent.SessionStatus
+import com.esum.learnfarmore.agent.TangentMessage
+import com.esum.learnfarmore.agent.TangentResponder
 import com.esum.learnfarmore.agent.TeacherRunner.RunState
+import com.esum.learnfarmore.agent.friendlyError
 import com.esum.learnfarmore.agent.newPracticeSession
 import com.esum.learnfarmore.agent.openStepRun
 import com.esum.learnfarmore.agent.pendingQuestion
@@ -18,12 +22,15 @@ import com.esum.learnfarmore.agent.withDebriefAcknowledged
 import com.esum.learnfarmore.agent.withLearnerMessage
 import com.esum.learnfarmore.agent.withStepRetried
 import com.esum.learnfarmore.agent.withStepRunStarted
+import com.esum.learnfarmore.data.ProviderSettings
 import com.esum.learnfarmore.data.SessionDisplayMode
 import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.LearnerAnswer
 import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.StepRun
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -37,7 +44,17 @@ import kotlin.uuid.Uuid
 class SessionViewModel(
     private val sessionId: String,
     private val container: AppContainer,
+    private val tangentClientFor: (ProviderSettings, String) -> ModelClient = container::modelClient,
 ) : ViewModel() {
+
+    data class TangentUiState(
+        val open: Boolean = false,
+        val messages: List<TangentMessage> = emptyList(),
+        val input: String = "",
+        val loading: Boolean = false,
+        val error: String? = null,
+        val missingKey: Boolean = false,
+    )
 
     data class UiState(
         val session: Session? = null,
@@ -56,6 +73,7 @@ class SessionViewModel(
         val draftConfidence: Confidence? = null,
         val composerText: String = "",
         val expandedAnsweredIds: Set<String> = emptySet(),
+        val tangent: TangentUiState = TangentUiState(),
     )
 
     private data class DraftState(
@@ -68,11 +86,13 @@ class SessionViewModel(
         val draftConfidence: Confidence? = null,
         val composerText: String = "",
         val expandedAnsweredIds: Set<String> = emptySet(),
+        val tangent: TangentUiState = TangentUiState(),
     )
 
     private val teacher = container.teacher
     private val initialSession = container.sessions.get(sessionId)
     private val initialMode = container.settings.settings.value.defaultSessionMode
+    private var tangentJob: Job? = null
 
     private val draftState = MutableStateFlow(
         DraftState(
@@ -104,6 +124,7 @@ class SessionViewModel(
             draftConfidence = synced.draftConfidence,
             composerText = synced.composerText,
             expandedAnsweredIds = synced.expandedAnsweredIds,
+            tangent = synced.tangent,
         )
     }.stateIn(
         viewModelScope,
@@ -133,6 +154,7 @@ class SessionViewModel(
     }
 
     fun startOrResumeStep(step: PlanStep) {
+        dismissTangent()
         draftState.update { it.copy(viewingRoadmap = false, forceClassicChat = false) }
         val current = state.value.session ?: return
         val open = current.openStepRun()
@@ -146,11 +168,13 @@ class SessionViewModel(
     }
 
     fun retryStep(step: PlanStep) {
+        dismissTangent()
         draftState.update { it.copy(viewingRoadmap = false, forceClassicChat = false) }
         teacher.start(sessionId) { it.withStepRetried(step, container.clock()) }
     }
 
     fun acknowledgeDebrief(run: StepRun) {
+        dismissTangent()
         draftState.update { it.copy(viewingRoadmap = false, forceClassicChat = false) }
         teacher.updateSession(sessionId) { it.withDebriefAcknowledged(run, container.clock()) }
     }
@@ -160,7 +184,105 @@ class SessionViewModel(
     }
 
     fun exitLessonToRoadmap() {
+        dismissTangent()
         draftState.update { it.copy(viewingRoadmap = true, forceClassicChat = false) }
+    }
+
+    fun openTangent() {
+        draftState.update { it.copy(tangent = it.tangent.copy(open = true, error = null, missingKey = false)) }
+    }
+
+    fun dismissTangent() {
+        tangentJob?.cancel()
+        tangentJob = null
+        draftState.update { it.copy(tangent = TangentUiState()) }
+    }
+
+    fun setTangentInput(value: String) {
+        draftState.update { it.copy(tangent = it.tangent.copy(input = value)) }
+    }
+
+    fun sendTangentQuestion(stepTitle: String) {
+        val currentTangent = draftState.value.tangent
+        if (currentTangent.loading) return
+        val question = currentTangent.input.trim()
+        if (question.isBlank()) return
+        val session = state.value.session ?: return
+        val provider = container.settings.settings.value
+        val priorHistory = currentTangent.messages
+        draftState.update {
+            it.copy(
+                tangent = it.tangent.copy(
+                    messages = priorHistory + TangentMessage(isLearner = true, text = question),
+                    input = "",
+                    loading = true,
+                    error = null,
+                    missingKey = false,
+                ),
+            )
+        }
+        tangentJob = viewModelScope.launch {
+            try {
+                val apiKey = container.settings.activeApiKey().orEmpty()
+                if (apiKey.isBlank() && provider.requiresApiKey()) {
+                    draftState.update { current ->
+                        if (!current.tangent.open) {
+                            current
+                        } else {
+                            current.copy(
+                                tangent = current.tangent.copy(
+                                    messages = priorHistory,
+                                    input = current.tangent.input.ifBlank { question },
+                                    loading = false,
+                                    error = "Add your API key in Settings to ask a side question.",
+                                    missingKey = true,
+                                ),
+                            )
+                        }
+                    }
+                    return@launch
+                }
+                val answer = TangentResponder(tangentClientFor(provider, apiKey)).ask(
+                    stepTitle = stepTitle,
+                    goal = session.goal,
+                    history = priorHistory,
+                    question = question,
+                )
+                draftState.update { current ->
+                    if (!current.tangent.open) {
+                        current
+                    } else {
+                        current.copy(
+                            tangent = current.tangent.copy(
+                                messages = current.tangent.messages + TangentMessage(isLearner = false, text = answer),
+                                loading = false,
+                                error = null,
+                                missingKey = false,
+                            ),
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val friendly = friendlyError(e)
+                draftState.update { current ->
+                    if (!current.tangent.open) {
+                        current
+                    } else {
+                        current.copy(
+                            tangent = current.tangent.copy(
+                                messages = priorHistory,
+                                input = current.tangent.input.ifBlank { question },
+                                loading = false,
+                                error = friendly.message,
+                                missingKey = friendly.missingKey,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun setForceClassicChat(enabled: Boolean) {

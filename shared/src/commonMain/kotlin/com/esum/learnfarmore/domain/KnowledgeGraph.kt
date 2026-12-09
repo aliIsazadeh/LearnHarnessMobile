@@ -4,6 +4,15 @@ import kotlinx.serialization.Serializable
 import kotlin.uuid.Uuid
 
 @Serializable
+data class ReviewState(
+    val lastReviewedAt: Long? = null,
+    val nextReviewAt: Long? = null,
+    val intervalDays: Double = 0.0,
+    val easeFactor: Double = ReviewScheduler.DEFAULT_EASE_FACTOR,
+    val reviewCount: Int = 0,
+)
+
+@Serializable
 data class Proposition(
     val id: String,
     val statement: String,
@@ -12,6 +21,7 @@ data class Proposition(
     val createdAt: Long,
     /** Call ids of the questions whose answers showed the learner holds this. Empty for older graphs. */
     val evidence: List<String> = emptyList(),
+    val review: ReviewState = ReviewState(),
 )
 
 @Serializable
@@ -62,6 +72,16 @@ data class KnowledgeGraph(val propositions: List<Proposition> = emptyList()) {
             evidence = evidence.distinct(),
         )
         return copy(propositions = propositions + proposition) to proposition
+    }
+
+    fun dueForReview(now: Long, limit: Int = 8): List<Proposition> =
+        ReviewScheduler.dueForReview(this, now, limit)
+
+    fun withUpdatedReview(propositionId: String, review: ReviewState): KnowledgeGraph {
+        if (byId(propositionId) == null) return this
+        return copy(
+            propositions = propositions.map { if (it.id == propositionId) it.copy(review = review) else it },
+        )
     }
 
     /** Random ids keep propositions from different devices from colliding when graphs are synced. */

@@ -101,6 +101,7 @@ fun HomeScreen(
     val visible = remember(sessions, query) { sessions.filter { matchesSessionQuery(it, query) } }
     val progress = remember(sessions, graph) { homeProgress(sessions, graph.propositions.size) }
     val now = container.clock()
+    val dueCount = remember(graph, now) { dueReviewCount(graph, now) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -165,6 +166,26 @@ fun HomeScreen(
         ) {
             if (needsSetup) {
                 item { SetupCard(onOpenSettings) }
+            }
+            if (dueCount > 0) {
+                item {
+                    DueForReviewCard(
+                        dueCount = dueCount,
+                        onReviewNow = {
+                            scope.launch {
+                                val currentGraph = container.graph.graph.value
+                                val clickNow = container.clock()
+                                val session = newDueReviewSession(
+                                    id = Uuid.random().toString(),
+                                    graph = currentGraph,
+                                    now = clickNow,
+                                ) ?: return@launch
+                                container.sessions.save(session)
+                                onOpenSession(session.id)
+                            }
+                        },
+                    )
+                }
             }
             if (sessions.isEmpty()) {
                 item { EmptyState(onStartSession = { showNewSession = true }) }
@@ -591,6 +612,52 @@ private fun NewSessionSheet(
                 ) {
                     Text("Cancel")
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DueForReviewCard(
+    dueCount: Int,
+    onReviewNow: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "Due for review",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = dueReviewLabel(dueCount),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Button(
+                onClick = onReviewNow,
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+            ) {
+                Text("Review now")
             }
         }
     }

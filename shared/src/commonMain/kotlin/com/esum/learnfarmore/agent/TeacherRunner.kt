@@ -293,13 +293,18 @@ class TeacherRunner(
         onStreamReset: () -> Unit,
     ): TeachingState {
         return try {
-            TeachingAgent(client, clock, maxProbes = maxProbes)
+            var lastSavedGraph = graph.graph.value
+            TeachingAgent(client, clock, maxProbes = maxProbes, json = json)
                 .run(
-                    initial = TeachingState(session, graph.graph.value, labels),
+                    initial = TeachingState(session, lastSavedGraph, labels),
                     onStreamDelta = onStreamDelta,
                     onStreamReset = onStreamReset,
                 ) { update ->
                     sessions.save(update.session)
+                    if (update.graph != lastSavedGraph) {
+                        graph.save(update.graph)
+                        lastSavedGraph = update.graph
+                    }
                 }
         } catch (e: Exception) {
             if (!overflowRetry || !ContextCompactor.isContextOverflow(e)) throw e

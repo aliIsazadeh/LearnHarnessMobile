@@ -2,14 +2,21 @@ package com.esum.learnfarmore.ui.session
 
 import com.esum.learnfarmore.AppContainer
 import com.esum.learnfarmore.agent.LessonStage
+import com.esum.learnfarmore.agent.ModelClient
+import com.esum.learnfarmore.agent.ModelException
+import com.esum.learnfarmore.agent.ModelReply
+import com.esum.learnfarmore.agent.PromptParts
 import com.esum.learnfarmore.agent.QuestionPurpose
+import com.esum.learnfarmore.agent.TangentMessage
 import com.esum.learnfarmore.agent.TeacherTools
+import com.esum.learnfarmore.agent.ToolSpec
 import com.esum.learnfarmore.agent.lessonStage
 import com.esum.learnfarmore.agent.newSession
 import com.esum.learnfarmore.agent.pendingQuestion
 import com.esum.learnfarmore.data.SecretStore
 import com.esum.learnfarmore.data.SessionDisplayMode
 import com.esum.learnfarmore.domain.Confidence
+import com.esum.learnfarmore.domain.KnowledgeGraph
 import com.esum.learnfarmore.domain.LearnerAnswer
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.PlanStep
@@ -301,5 +308,139 @@ class SessionViewModelAndDualModeTest {
         assertEquals("", doneState.streamingText)
         val assistant = doneState.session!!.messages.filterIsInstance<LhMessage.Assistant>().single()
         assertEquals("Streaming live.", assistant.text)
+    }
+
+    @Test
+    fun tangentQuestionsKeepSessionMessagesAndGraphUntouched() = runTest {
+        val run = StepRun(
+            stepId = "s1",
+            attempt = 1,
+            fromMessage = 1,
+            toMessage = null,
+            startedAt = 10L,
+            stepTitle = "Shorter waves scatter more",
+        )
+        val initialMessages = listOf(
+            LhMessage.User("I want to understand: Why is the sky blue?"),
+            LhMessage.Assistant("Let's explore wave scattering.", listOf(ToolCall("q1", TeacherTools.ASK_QUESTION, buildJsonObject { put("prompt", "Which scatters more?"); put("purpose", "check") }))),
+        )
+        val session = newSession("s1", "Why is the sky blue?", 10L).copy(
+            updatedAt = 20L,
+            phase = SessionPhase.TEACHING,
+            plan = listOf(PlanStep("s1", "Shorter waves scatter more", status = StepStatus.ACTIVE)),
+            stepRuns = listOf(run),
+            messages = initialMessages,
+        )
+        container.sessions.save(session)
+        val (seededGraph, _) = KnowledgeGraph().add("Light is a wave", emptyList(), "s0", 1L)
+        container.graph.save(seededGraph)
+
+        val replies = ArrayDeque(
+            listOf(
+                ModelReply("Wavelength is the distance between peaks of a wave.", emptyList()),
+                ModelReply("Violet actually scatters more, though our eyes are more sensitive to blue.", emptyList()),
+            ),
+        )
+        val fakeClient = object : ModelClient {
+            override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply =
+                replies.removeFirst()
+        }
+
+        val vm = SessionViewModel("s1", container) { _, _ -> fakeClient }
+        vm.openTangent()
+        assertTrue(vm.state.value.tangent.open)
+
+        vm.setTangentInput("What is wavelength?")
+        vm.sendTangentQuestion("Shorter waves scatter more")
+        val afterFirst = vm.state.first { it.tangent.messages.size == 2 && !it.tangent.loading }
+
+        vm.setTangentInput("What about violet?")
+        vm.sendTangentQuestion("Shorter waves scatter more")
+        val afterSecond = vm.state.first { it.tangent.messages.size == 4 && !it.tangent.loading }
+
+        assertEquals(
+            listOf(
+                TangentMessage(isLearner = true, text = "What is wavelength?"),
+                TangentMessage(isLearner = false, text = "Wavelength is the distance between peaks of a wave."),
+                TangentMessage(isLearner = true, text = "What about violet?"),
+                TangentMessage(isLearner = false, text = "Violet actually scatters more, though our eyes are more sensitive to blue."),
+            ),
+            afterSecond.tangent.messages,
+        )
+        assertEquals("", afterFirst.tangent.input)
+
+        val storedSession = container.sessions.get("s1")!!
+        assertEquals(initialMessages, storedSession.messages)
+        assertEquals(listOf(run), storedSession.stepRuns)
+        assertEquals(20L, storedSession.updatedAt)
+        assertEquals(seededGraph, container.graph.graph.value)
+
+        vm.dismissTangent()
+        assertFalse(vm.state.value.tangent.open)
+        assertTrue(vm.state.value.tangent.messages.isEmpty())
+    }
+
+    @Test
+    fun tangentMissingKeyReportsInlineErrorWithoutCallingModelOrTouchingSession() = runTest {
+        val noKeyContainer = AppContainer(
+            Path(SystemTemporaryDirectory, "lh-ui-nokey-${Uuid.random()}").toString(),
+            MemorySecrets(),
+        )
+        val initialMessages = listOf(
+            LhMessage.User("I want to understand: Why is the sky blue?"),
+            LhMessage.Assistant("Ready.", emptyList()),
+        )
+        val session = newSession("s1", "Why is the sky blue?", 0L).copy(messages = initialMessages)
+        noKeyContainer.sessions.save(session)
+
+        var modelCalls = 0
+        val vm = SessionViewModel("s1", noKeyContainer) { _, _ ->
+            object : ModelClient {
+                override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+                    modelCalls++
+                    return ModelReply("Unused", emptyList())
+                }
+            }
+        }
+
+        vm.openTangent()
+        vm.setTangentInput("Quick question")
+        vm.sendTangentQuestion("Step 1")
+
+        val tangent = vm.state.first { !it.tangent.loading && it.tangent.error != null }.tangent
+        assertTrue(tangent.missingKey)
+        assertTrue(tangent.error != null)
+        assertTrue(tangent.messages.isEmpty())
+        assertEquals("Quick question", tangent.input)
+        assertEquals(0, modelCalls)
+        assertEquals(initialMessages, noKeyContainer.sessions.get("s1")!!.messages)
+    }
+
+    @Test
+    fun tangentApiErrorRollsBackPendingMessageAndRestoresInput() = runTest {
+        val initialMessages = listOf(
+            LhMessage.User("I want to understand: Why is the sky blue?"),
+            LhMessage.Assistant("Ready.", emptyList()),
+        )
+        val session = newSession("s1", "Why is the sky blue?", 0L).copy(messages = initialMessages)
+        container.sessions.save(session)
+
+        val failingClient = object : ModelClient {
+            override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+                throw ModelException("Unauthorized", status = 401)
+            }
+        }
+        val vm = SessionViewModel("s1", container) { _, _ -> failingClient }
+
+        vm.openTangent()
+        vm.setTangentInput("Why blue?")
+        vm.sendTangentQuestion("Step 1")
+
+        val failedState = vm.state.first { !it.tangent.loading && it.tangent.error != null }
+        assertTrue(failedState.tangent.missingKey)
+        assertTrue(failedState.tangent.messages.isEmpty())
+        assertEquals("Why blue?", failedState.tangent.input)
+        assertEquals(initialMessages, container.sessions.get("s1")!!.messages)
+>>>>>>> feat/spaced-repetition-and-tangents
     }
 }

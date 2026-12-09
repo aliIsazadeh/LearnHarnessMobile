@@ -7,8 +7,12 @@ import com.esum.learnfarmore.data.ProviderSettings
 import com.esum.learnfarmore.data.SecretStore
 import com.esum.learnfarmore.data.SessionRepository
 import com.esum.learnfarmore.data.SettingsRepository
+import com.esum.learnfarmore.domain.Confidence
+import com.esum.learnfarmore.domain.KnowledgeGraph
+import com.esum.learnfarmore.domain.LearnerAnswer
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.PlanStep
+import com.esum.learnfarmore.domain.ReviewScheduler
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.SessionPhase
 import com.esum.learnfarmore.domain.SessionUsage
@@ -181,6 +185,7 @@ class TeacherRunnerTest {
     }
 
     @Test
+<<<<<<< HEAD
     fun accumulatesUsageAcrossTeachingExtractionDebriefAndRetryDebrief() = runTest {
         val usageClient = object : ModelClient {
             override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
@@ -301,10 +306,58 @@ class TeacherRunnerTest {
                 return ModelReply("Rayleigh scattering", emptyList())
             }
         }
+=======
+    fun practiceTurnPersistsUpdatedReviewStateToGraphRepository() = runTest {
+        val (seededGraph, prop) = KnowledgeGraph().add("Ice floats", emptyList(), "learn-1", 10L)
+        graph.save(seededGraph)
+        val practice = newPracticeSession("p1", listOf(prop.id), seededGraph, 100L)
+        val askCall = ToolCall(
+            "pq1",
+            TeacherTools.ASK_QUESTION,
+            buildJsonObject {
+                put("prompt", "What happens when water freezes in a lake?")
+                put("purpose", "practice")
+            },
+        )
+        val answeredPractice = practice.copy(
+            messages = practice.messages +
+                LhMessage.Assistant("", listOf(askCall)) +
+                LhMessage.ToolResult(
+                    "pq1",
+                    Json.encodeToString(LearnerAnswer.serializer(), LearnerAnswer("Top freezes first", confidence = Confidence.CONFIDENT)),
+                ),
+        )
+        sessions.save(answeredPractice)
+
+        val practiceClient = object : ModelClient {
+            var step = 0
+            override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+                step++
+                return if (step == 1) {
+                    ModelReply(
+                        "",
+                        listOf(
+                            ToolCall(
+                                "rec1",
+                                TeacherTools.RECORD_PRACTICE_RESULT,
+                                buildJsonObject {
+                                    put("proposition_id", prop.id)
+                                    put("outcome", "passed")
+                                },
+                            ),
+                        ),
+                    )
+                } else {
+                    ModelReply("Well done.", emptyList())
+                }
+            }
+        }
+>>>>>>> feat/spaced-repetition-and-tangents
         val runner = TeacherRunner(
             sessions = sessions,
             graph = graph,
             settings = SettingsRepository(store, MemorySecrets("api_key_anthropic" to "key")),
+<<<<<<< HEAD
             clientFor = { _, _ -> streamingClient },
             clock = { 1L },
         )
@@ -465,5 +518,74 @@ class TeacherRunnerTest {
         graph.graph.first { it.propositions.isNotEmpty() }
 
         assertEquals(1, clientCreations)
+    }
+
+    @Test
+    fun practiceTurnPersistsUpdatedReviewStateToGraphRepository() = runTest {
+        val (seededGraph, prop) = KnowledgeGraph().add("Ice floats", emptyList(), "learn-1", 10L)
+        graph.save(seededGraph)
+        val practice = newPracticeSession("p1", listOf(prop.id), seededGraph, 100L)
+        val askCall = ToolCall(
+            "pq1",
+            TeacherTools.ASK_QUESTION,
+            buildJsonObject {
+                put("prompt", "What happens when water freezes in a lake?")
+                put("purpose", "practice")
+            },
+        )
+        val answeredPractice = practice.copy(
+            messages = practice.messages +
+                LhMessage.Assistant("", listOf(askCall)) +
+                LhMessage.ToolResult(
+                    "pq1",
+                    Json.encodeToString(LearnerAnswer.serializer(), LearnerAnswer("Top freezes first", confidence = Confidence.CONFIDENT)),
+                ),
+        )
+        sessions.save(answeredPractice)
+
+        val practiceClient = object : ModelClient {
+            var step = 0
+            override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+                step++
+                return if (step == 1) {
+                    ModelReply(
+                        "",
+                        listOf(
+                            ToolCall(
+                                "rec1",
+                                TeacherTools.RECORD_PRACTICE_RESULT,
+                                buildJsonObject {
+                                    put("proposition_id", prop.id)
+                                    put("outcome", "passed")
+                                },
+                            ),
+                        ),
+                    )
+                } else {
+                    ModelReply("Well done.", emptyList())
+                }
+            }
+        }
+        val runner = TeacherRunner(
+            sessions = sessions,
+            graph = graph,
+            settings = SettingsRepository(store, MemorySecrets("api_key_anthropic" to "key")),
+            clientFor = { _, _ -> practiceClient },
+            clock = { 5_000L },
+        )
+
+        runner.start("p1")
+        val states = runner.awaitIdle("p1")
+
+        assertTrue(states["p1"]?.error == null)
+        val inMemoryReview = graph.graph.value.byId(prop.id)!!.review
+        assertEquals(1, inMemoryReview.reviewCount)
+        assertEquals(1.0, inMemoryReview.intervalDays)
+        assertEquals(2.6, inMemoryReview.easeFactor, 1e-6)
+        assertEquals(5_000L + ReviewScheduler.DAY_MS, inMemoryReview.nextReviewAt)
+
+        val reloadedGraph = GraphRepository(store)
+        reloadedGraph.load()
+        assertEquals(inMemoryReview, reloadedGraph.graph.value.byId(prop.id)!!.review)
     }
 }
