@@ -40,12 +40,27 @@ class KnowledgeGraphTest {
     }
 
     @Test
-    fun oldGraphsWithoutEvidenceStillLoad() {
+    fun oldGraphsWithoutEvidenceOrReviewStillLoad() {
         val old = """{"propositions":[{"id":"p1","statement":"A","sessionId":"s1","createdAt":1}]}"""
 
         val graph = Json.decodeFromString(KnowledgeGraph.serializer(), old)
 
-        assertEquals(emptyList(), graph.propositions.single().evidence)
+        val prop = graph.propositions.single()
+        assertEquals(emptyList(), prop.evidence)
+        assertEquals(ReviewState(), prop.review)
+    }
+
+    @Test
+    fun withUpdatedReviewUpdatesTargetOnlyAndIgnoresUnknownId() {
+        val (graph, propA) = KnowledgeGraph().add("A", emptyList(), "s1", 1L)
+        val (withTwo, propB) = graph.add("B", emptyList(), "s1", 2L)
+        val updatedReview = ReviewState(lastReviewedAt = 100L, nextReviewAt = 200L, intervalDays = 1.0, easeFactor = 2.6, reviewCount = 1)
+
+        val updated = withTwo.withUpdatedReview(propA.id, updatedReview)
+
+        assertEquals(updatedReview, updated.byId(propA.id)?.review)
+        assertEquals(ReviewState(), updated.byId(propB.id)?.review)
+        assertEquals(withTwo, withTwo.withUpdatedReview("missing", updatedReview))
     }
 
     @Test
