@@ -84,6 +84,9 @@ import com.esum.learnfarmore.data.SavedToken
 import com.esum.learnfarmore.data.SessionDisplayMode
 import com.esum.learnfarmore.data.ThemeMode
 import com.esum.learnfarmore.data.ThemeStyle
+import com.esum.learnfarmore.ui.session.formatRequestCount
+import com.esum.learnfarmore.ui.session.formatTokenCount
+import com.esum.learnfarmore.ui.session.formatTokenSummary
 import com.esum.learnfarmore.ui.theme.accentSwatchColor
 import com.esum.learnfarmore.ui.theme.themePreviewPalette
 import kotlin.time.Instant
@@ -93,6 +96,7 @@ import kotlin.time.Instant
 fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
     val viewModel = viewModel { SettingsViewModel(container) }
     val state by viewModel.state.collectAsState()
+    val usageOverview by viewModel.usageOverview.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     var showApiKey by rememberSaveable { mutableStateOf(false) }
     var showPrompt by remember { mutableStateOf(false) }
@@ -489,6 +493,38 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                         )
                     },
                 )
+            }
+
+            SettingsSectionCard(title = "Usage across sessions") {
+                val usage = usageOverview.usage
+                if (usage.requests == 0 && usage.totalTokens == 0L) {
+                    Text(
+                        text = "No requests recorded yet. Token usage and cache savings appear here after your next tutor turn.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    val tokenSummary = formatTokenSummary(usage)
+                    val sessionsLabel = "${usageOverview.sessionCount} ${if (usageOverview.sessionCount == 1) "session" else "sessions"}"
+                    if (tokenSummary != null) {
+                        Text(
+                            text = tokenSummary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "${formatTokenCount(usage.totalTokens)} total · ${formatRequestCount(usage.requests)} across $sessionsLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(
+                            text = "${formatRequestCount(usage.requests)} across $sessionsLabel · token counts not reported by provider",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
 
             SettingsSectionCard(title = "GitHub sync") {

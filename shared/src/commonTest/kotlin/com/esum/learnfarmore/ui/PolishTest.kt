@@ -13,6 +13,7 @@ import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.PracticeOutcome
 import com.esum.learnfarmore.domain.PracticeResult
 import com.esum.learnfarmore.domain.SessionKind
+import com.esum.learnfarmore.domain.SessionUsage
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
 import com.esum.learnfarmore.ui.home.checksAnswered
@@ -90,6 +91,31 @@ class PolishTest {
         assertTrue(summary.detail.contains("2 questions answered"))
         assertTrue(summary.detail.contains("1 idea added"))
         assertTrue(summary.detail.contains("1 guess"))
+        assertNull(summary.usage)
+    }
+
+    @Test
+    fun summaryIncludesUsageWhenRequestsRecordedAndHidesZeroTokens() {
+        val doneWithTokens = newSession("s1", "Goal", 0).copy(
+            plan = listOf(PlanStep("a", "A", status = StepStatus.DONE)),
+            usage = SessionUsage(
+                inputTokens = 3_200,
+                outputTokens = 1_800,
+                cacheReadTokens = 9_200,
+                requests = 4,
+            ),
+        )
+        val withTokens = assertNotNull(doneWithTokens.summary(emptyList()))
+        assertEquals("12.4k in · 1.8k out · 74% cached · 4 requests", withTokens.usage)
+
+        val practiceRequestsOnly = newSession("p1", "Practice", 0).copy(
+            kind = SessionKind.PRACTICE,
+            practiceTargets = listOf("x"),
+            practiceResults = listOf(PracticeResult("x", PracticeOutcome.PASSED)),
+            usage = SessionUsage(requests = 2),
+        )
+        val requestsOnly = assertNotNull(practiceRequestsOnly.summary(emptyList()))
+        assertEquals("2 requests", requestsOnly.usage)
     }
 
     @Test

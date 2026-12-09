@@ -1,6 +1,7 @@
 package com.esum.learnfarmore.ui.settings
 
 import com.esum.learnfarmore.AppContainer
+import com.esum.learnfarmore.agent.newSession
 import com.esum.learnfarmore.data.AppLanguage
 import com.esum.learnfarmore.data.FontSizePreset
 import com.esum.learnfarmore.data.NormalAccentColor
@@ -10,6 +11,7 @@ import com.esum.learnfarmore.data.SecretStore
 import com.esum.learnfarmore.data.SessionDisplayMode
 import com.esum.learnfarmore.data.ThemeMode
 import com.esum.learnfarmore.data.ThemeStyle
+import com.esum.learnfarmore.domain.SessionUsage
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -221,5 +223,37 @@ class SettingsViewModelTest {
         vm.state.first { it.savedCount == 1 }
         assertEquals(ThemeStyle.DIGITAL_ART, container.settings.settings.value.themeStyle)
         assertEquals(NormalAccentColor.OCEAN_SLATE, container.settings.settings.value.normalAccentColor)
+    }
+
+    @Test
+    fun usageOverviewAggregatesAcrossSessions() = runTest {
+        val vm = SettingsViewModel(container)
+        assertEquals(0, vm.usageOverview.value.sessionCount)
+        assertEquals(SessionUsage(), vm.usageOverview.value.usage)
+
+        container.sessions.save(
+            newSession("s1", "Topic 1", 1L).copy(
+                usage = SessionUsage(inputTokens = 1_000, outputTokens = 200, cacheReadTokens = 3_000, requests = 2),
+            ),
+        )
+        container.sessions.save(
+            newSession("s2", "Topic 2", 2L).copy(
+                usage = SessionUsage(inputTokens = 500, outputTokens = 100, cacheReadTokens = 1_500, cacheWriteTokens = 50, requests = 1),
+            ),
+        )
+        container.sessions.save(newSession("s3", "Unused", 3L))
+
+        val overview = vm.usageOverview.first { it.sessionCount == 2 && it.usage.requests == 3 }
+        assertEquals(
+            SessionUsage(
+                inputTokens = 1_500,
+                outputTokens = 300,
+                cacheReadTokens = 4_500,
+                cacheWriteTokens = 50,
+                requests = 3,
+            ),
+            overview.usage,
+        )
+        assertEquals(0.75f, overview.usage.cacheHitRatio)
     }
 }
