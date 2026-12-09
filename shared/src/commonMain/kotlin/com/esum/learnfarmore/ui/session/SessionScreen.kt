@@ -201,6 +201,10 @@ fun SessionScreen(
                 onSendComposerMessage = viewModel::sendComposerMessage,
                 onRetry = viewModel::retry,
                 onOpenSettings = onOpenSettings,
+                onOpenTangent = viewModel::openTangent,
+                onDismissTangent = viewModel::dismissTangent,
+                onTangentInputChange = viewModel::setTangentInput,
+                onSendTangentQuestion = viewModel::sendTangentQuestion,
             )
 
             is SessionSceneTarget.Debrief -> DebriefScene(
