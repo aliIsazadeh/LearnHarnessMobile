@@ -60,9 +60,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,7 +87,10 @@ import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.StepRun
 import com.esum.learnfarmore.domain.StepStatus
+import com.esum.learnfarmore.ui.components.RichText
+import com.esum.learnfarmore.ui.lesson.AnswerVerdictHapticEffect
 import com.esum.learnfarmore.ui.lesson.DebriefScene
+import com.esum.learnfarmore.ui.lesson.FocusLessonView
 import com.esum.learnfarmore.ui.lesson.LessonScene
 import com.esum.learnfarmore.ui.roadmap.RoadmapScene
 import com.esum.learnfarmore.ui.session.components.AnsweredQuestionCard
@@ -292,6 +297,8 @@ private fun ClassicSessionScaffold(
         val summary = remember(session, items) { session.summary(items) }
         val error = state.error
 
+        AnswerVerdictHapticEffect(sessionKey = sessionId, items = items)
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -307,6 +314,33 @@ private fun ClassicSessionScaffold(
                 label = "SessionDisplayModeCrossfade",
             ) { mode ->
                 when (mode) {
+                    SessionDisplayMode.FOCUS -> FocusLessonView(
+                        deckKey = sessionId,
+                        items = items,
+                        status = status,
+                        running = state.running,
+                        error = error,
+                        missingKey = state.missingKey,
+                        draftQuestionId = state.draftQuestionId,
+                        draftAnswer = state.draftAnswer,
+                        draftThinking = state.draftThinking,
+                        draftConfidence = state.draftConfidence,
+                        expandedAnsweredIds = state.expandedAnsweredIds,
+                        composerText = state.composerText,
+                        continueLabel = if (showRoadmapAction) "Back to roadmap" else "Continue",
+                        onAnswerChange = viewModel::setDraftAnswer,
+                        onThinkingChange = viewModel::setDraftThinking,
+                        onConfidenceSelect = viewModel::setDraftConfidence,
+                        onSubmitAnswer = viewModel::submitDraftAnswer,
+                        onToggleAnsweredExpanded = viewModel::toggleAnsweredExpanded,
+                        onComposerTextChange = viewModel::setComposerText,
+                        onSendComposerMessage = viewModel::sendComposerMessage,
+                        onContinue = if (showRoadmapAction) onBackToRoadmap else viewModel::retry,
+                        onRetry = viewModel::retry,
+                        onOpenSettings = onOpenSettings,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
                     SessionDisplayMode.CHAT -> {
                         Column(modifier = Modifier.fillMaxSize()) {
                             TranscriptList(
@@ -669,7 +703,7 @@ internal fun TranscriptList(
         items(items, key = { it.key }) { item ->
             when (item) {
                 is TranscriptItem.Learner -> LearnerBubble(item.text)
-                is TranscriptItem.Teacher -> Text(
+                is TranscriptItem.Teacher -> RichText(
                     text = item.text,
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onBackground,
@@ -735,7 +769,7 @@ private fun PendingChatQuestionCard(question: Question) {
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.primary,
             )
-            Text(
+            RichText(
                 text = question.prompt,
                 style = MaterialTheme.typography.titleSmall,
                 color = colors.onSurface,
@@ -758,6 +792,7 @@ internal fun AnswerDock(
     onSubmit: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
     val isCurrent = draftQuestionId == question.callId
     val answer = if (isCurrent) draftAnswer else ""
     val thinking = if (isCurrent) draftThinking else ""
@@ -777,7 +812,10 @@ internal fun AnswerDock(
                 choices.forEach { option ->
                     FilterChip(
                         selected = answer == option,
-                        onClick = { onAnswerChange(option) },
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAnswerChange(option)
+                        },
                         label = { Text(option) },
                     )
                 }
@@ -835,13 +873,19 @@ internal fun AnswerDock(
                     Confidence.entries.forEach { value ->
                         FilterChip(
                             selected = confidence == value,
-                            onClick = { onConfidenceSelect(value) },
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onConfidenceSelect(value)
+                            },
                             label = { Text(confidenceLabel(value)) },
                         )
                     }
                 }
                 Button(
-                    onClick = onSubmit,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onSubmit()
+                    },
                     enabled = hasAnswer && confidence != null,
                     modifier = Modifier
                         .fillMaxWidth()
