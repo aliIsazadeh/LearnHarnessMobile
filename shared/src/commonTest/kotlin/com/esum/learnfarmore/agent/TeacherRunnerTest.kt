@@ -9,6 +9,8 @@ import com.esum.learnfarmore.data.SettingsRepository
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.Session
+import com.esum.learnfarmore.domain.SessionPhase
+import com.esum.learnfarmore.domain.SessionUsage
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
 import kotlinx.coroutines.CompletableDeferred
@@ -174,5 +176,104 @@ class TeacherRunnerTest {
         assertEquals(listOf("xai-second-2222", "sk-first-1111"), usedKeys)
         assertEquals(2, settingsRepo.settings.value.savedTokens.size)
         assertEquals("xai-second-2222", settingsRepo.apiKeyForToken(second.id))
+    }
+
+    @Test
+    fun accumulatesUsageAcrossTeachingExtractionDebriefAndRetryDebrief() = runTest {
+        val usageClient = object : ModelClient {
+            override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+                val names = tools.map { it.name }
+                return when {
+                    TeacherTools.RECORD_PROPOSITION in names -> ModelReply(
+                        "",
+                        listOf(ToolCall("r1", TeacherTools.RECORD_PROPOSITION, buildJsonObject { put("statement", "Ice is less dense.") })),
+                        usage = TokenUsage(input = 40, output = 12, cacheRead = 60),
+                    )
+                    TeacherTools.RECORD_STEP_DEBRIEF in names -> ModelReply(
+                        "",
+                        listOf(
+                            ToolCall(
+                                "d1",
+                                TeacherTools.RECORD_STEP_DEBRIEF,
+                                buildJsonObject {
+                                    put("summary", "You mastered density.")
+                                    put("knowledge", "solid")
+                                },
+                            ),
+                        ),
+                        usage = TokenUsage(input = 30, output = 18, cacheRead = 70),
+                    )
+                    else -> ModelReply(
+                        "Step complete.",
+                        listOf(
+                            ToolCall(
+                                "st1",
+                                TeacherTools.SET_STEP_STATUS,
+                                buildJsonObject {
+                                    put("step_id", "s1")
+                                    put("status", "done")
+                                },
+                            ),
+                        ),
+                        usage = TokenUsage(input = 100, output = 25, cacheRead = 200, cacheWrite = 10),
+                    )
+                }
+            }
+        }
+        val base = Session(
+            id = "u1",
+            goal = "Why ice floats",
+            createdAt = 0L,
+            updatedAt = 0L,
+            phase = SessionPhase.TEACHING,
+            probeSummary = "Knows molecules.",
+            teachingFrom = 0,
+            messages = listOf(
+                LhMessage.User("seed"),
+                LhMessage.Assistant("", listOf(ToolCall("c1", TeacherTools.ASK_QUESTION, buildJsonObject { put("prompt", "Why?"); put("purpose", "check") }))),
+                LhMessage.ToolResult("c1", """{"answer":"A","confidence":"CONFIDENT"}"""),
+            ),
+            plan = listOf(PlanStep("s1", "Density", status = StepStatus.PENDING)),
+        ).withStepRunStarted(PlanStep("s1", "Density"), now = 1L)
+        sessions.save(base)
+
+        val testRunner = TeacherRunner(
+            sessions = sessions,
+            graph = graph,
+            settings = SettingsRepository(store, MemorySecrets("api_key_anthropic" to "key")),
+            clientFor = { _, _ -> usageClient },
+            clock = { 10L },
+        )
+        testRunner.start("u1")
+        testRunner.states.first { it["u1"]?.running == false && it["u1"]?.debriefing == false }
+
+        val afterTurn = sessions.get("u1")!!
+        // Teaching (100,25,200,10) + Extraction (40,12,60,0) + Debrief (30,18,70,0) = 170, 55, 330, 10 across 3 requests
+        assertEquals(
+            SessionUsage(
+                inputTokens = 170,
+                outputTokens = 55,
+                cacheReadTokens = 330,
+                cacheWriteTokens = 10,
+                requests = 3,
+            ),
+            afterTurn.usage,
+        )
+
+        val closedRun = afterTurn.stepRuns.single()
+        testRunner.retryDebrief("u1", closedRun)
+        testRunner.states.first { it["u1"]?.debriefing == false && it["u1"]?.turnId == 2L }
+
+        val afterRetry = sessions.get("u1")!!
+        assertEquals(
+            SessionUsage(
+                inputTokens = 200,
+                outputTokens = 73,
+                cacheReadTokens = 400,
+                cacheWriteTokens = 10,
+                requests = 4,
+            ),
+            afterRetry.usage,
+        )
     }
 }

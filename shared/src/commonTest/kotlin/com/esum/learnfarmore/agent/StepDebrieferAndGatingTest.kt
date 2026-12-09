@@ -7,6 +7,7 @@ import com.esum.learnfarmore.domain.LearnerAnswer
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.SessionPhase
+import com.esum.learnfarmore.domain.SessionUsage
 import com.esum.learnfarmore.domain.StepCloseReason
 import com.esum.learnfarmore.domain.StepDebrief
 import com.esum.learnfarmore.domain.StepStatus
@@ -178,22 +179,31 @@ class StepDebrieferAndGatingTest {
             put("next_tip", "Check partial charges before bonding.")
         }
         val retryClient = ScriptedClient(
-            ModelReply("Here is my thoughts in plain text.", emptyList()),
-            ModelReply("", listOf(debriefCall)),
+            ModelReply("Here is my thoughts in plain text.", emptyList(), usage = TokenUsage(input = 50, output = 8, cacheRead = 100)),
+            ModelReply("", listOf(debriefCall), usage = TokenUsage(input = 20, output = 15, cacheRead = 130)),
         )
 
         val res = StepDebriefer(retryClient).debrief(closed.first, closed.second, stats)
-        assertNotNull(res)
-        assertEquals(Knowledge.PARTIAL, res.debrief.knowledge)
-        assertEquals(listOf("Identified uneven charge"), res.debrief.strengths)
-        assertEquals(listOf("Dipole arrow direction"), res.debrief.gaps)
-        assertEquals("Check partial charges before bonding.", res.debrief.nextTip)
+        val debrief = assertNotNull(res.debrief)
+        assertEquals(Knowledge.PARTIAL, debrief.knowledge)
+        assertEquals(listOf("Identified uneven charge"), debrief.strengths)
+        assertEquals(listOf("Dipole arrow direction"), debrief.gaps)
+        assertEquals("Check partial charges before bonding.", debrief.nextTip)
+        assertEquals(
+            SessionUsage(inputTokens = 70, outputTokens = 23, cacheReadTokens = 230, requests = 2),
+            res.usage,
+        )
 
         val failingClient = ScriptedClient(
-            ModelReply("Still no tool.", emptyList()),
-            ModelReply("No tool again.", emptyList()),
+            ModelReply("Still no tool.", emptyList(), usage = TokenUsage(input = 10, output = 4)),
+            ModelReply("No tool again.", emptyList(), usage = TokenUsage(input = 15, output = 6)),
         )
-        assertNull(StepDebriefer(failingClient).debrief(closed.first, closed.second, stats))
-        assertFalse(res.debrief.summary.isBlank())
+        val failed = StepDebriefer(failingClient).debrief(closed.first, closed.second, stats)
+        assertNull(failed.debrief)
+        assertEquals(
+            SessionUsage(inputTokens = 25, outputTokens = 10, requests = 2),
+            failed.usage,
+        )
+        assertFalse(debrief.summary.isBlank())
     }
 }

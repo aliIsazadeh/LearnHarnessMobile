@@ -81,11 +81,15 @@ class TeacherRunner(
                     val client = clientFor(provider, apiKey)
                     val stats = stepStats(session.gradedAnswersInRun(run, json))
                     val result = StepDebriefer(client).debrief(session, run, stats)
-                    if (result != null) {
-                        sessions.get(sessionId)?.let { latest ->
-                            sessions.save(latest.withStepDebrief(run, result.debrief, now = clock()))
+                    sessions.get(sessionId)?.let { latest ->
+                        val withUsage = latest.copy(usage = latest.usage + result.usage)
+                        if (result.debrief != null) {
+                            sessions.save(withUsage.withStepDebrief(run, result.debrief, now = clock()))
+                        } else {
+                            sessions.save(withUsage)
                         }
-                    } else {
+                    }
+                    if (result.debrief == null) {
                         debriefError = "Could not generate a summary."
                     }
                 }
@@ -175,14 +179,18 @@ class TeacherRunner(
         var addedIds = emptyList<String>()
         if (turn.session.needsExtraction()) {
             val beforeIds = turn.graph.propositions.mapTo(HashSet()) { it.id }
-            val extracted = GraphExtractor(client, clock).extract(turn.session, turn.graph)
+            val extraction = GraphExtractor(client, clock).extract(turn.session, turn.graph)
+            val extracted = extraction.graph
             if (extracted != turn.graph) {
                 addedIds = extracted.propositions.map { it.id }.filter { it !in beforeIds }
                 graph.save(extracted)
             }
             // Re-read: the learner may have saved an answer or acknowledged a debrief while extraction ran.
             sessions.get(sessionId)?.let { latest ->
-                val withGraph = latest.copy(graphedThrough = turn.session.messages.size)
+                val withGraph = latest.copy(
+                    graphedThrough = turn.session.messages.size,
+                    usage = latest.usage + extraction.usage,
+                )
                 val updated = if (closedRun != null && addedIds.isNotEmpty()) {
                     withGraph.copy(
                         stepRuns = withGraph.stepRuns.map {
@@ -206,11 +214,15 @@ class TeacherRunner(
             val debriefResult = runCatching { StepDebriefer(client).debrief(turn.session, closedRun, stats) }
             debriefResult.fold(
                 onSuccess = { res ->
-                    if (res != null) {
-                        sessions.get(sessionId)?.let { latest ->
-                            sessions.save(latest.withStepDebrief(closedRun, res.debrief, addedIds, clock()))
+                    sessions.get(sessionId)?.let { latest ->
+                        val withUsage = latest.copy(usage = latest.usage + res.usage)
+                        if (res.debrief != null) {
+                            sessions.save(withUsage.withStepDebrief(closedRun, res.debrief, addedIds, clock()))
+                        } else {
+                            sessions.save(withUsage)
                         }
-                    } else {
+                    }
+                    if (res.debrief == null) {
                         debriefError = "Could not generate a summary."
                     }
                 },
@@ -239,13 +251,17 @@ class TeacherRunner(
                 }
         } catch (e: Exception) {
             if (!overflowRetry || !ContextCompactor.isContextOverflow(e)) throw e
+            val latestBeforeCompact = sessions.get(session.id) ?: session
             val compacted = compactor.compactIfNeeded(
-                sessions.get(session.id) ?: session,
+                latestBeforeCompact,
                 provider.provider,
                 provider.model,
                 force = true,
             )
-            if (compacted.contextFrom == session.contextFrom && compacted.contextSummary == session.contextSummary) {
+            if (compacted.contextFrom == latestBeforeCompact.contextFrom &&
+                compacted.contextSummary == latestBeforeCompact.contextSummary
+            ) {
+                if (compacted.usage != latestBeforeCompact.usage) sessions.save(compacted)
                 throw e
             }
             sessions.save(compacted)

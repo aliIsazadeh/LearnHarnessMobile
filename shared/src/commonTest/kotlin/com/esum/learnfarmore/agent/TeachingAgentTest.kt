@@ -6,6 +6,7 @@ import com.esum.learnfarmore.domain.LearnerAnswer
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.Proposition
 import com.esum.learnfarmore.domain.SessionPhase
+import com.esum.learnfarmore.domain.SessionUsage
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
 import kotlinx.coroutines.test.runTest
@@ -314,5 +315,28 @@ class TeachingAgentTest {
         val refused = result.session.messages.filterIsInstance<LhMessage.ToolResult>().first { it.callId == "g1" }
         assertTrue(refused.isError)
         assertTrue(refused.content.contains("not available"))
+    }
+
+    @Test
+    fun accumulatesUsageAndUpdatesLastInputTokensWithTotalInput() = runTest {
+        val note = call("n1", TeacherTools.NOTE_LEARNER_MODEL) { put("note", "Holds wave model.") }
+        val client = ScriptedClient(
+            ModelReply("", listOf(note), usage = TokenUsage(input = 50, output = 15, cacheRead = 120, cacheWrite = 30)),
+            ModelReply("Nice progress.", emptyList(), usage = null),
+        )
+
+        val result = agent(client).run(teachingStart) {}
+
+        assertEquals(200, result.session.lastInputTokens)
+        assertEquals(
+            SessionUsage(
+                inputTokens = 50,
+                outputTokens = 15,
+                cacheReadTokens = 120,
+                cacheWriteTokens = 30,
+                requests = 2,
+            ),
+            result.session.usage,
+        )
     }
 }

@@ -4,6 +4,7 @@ import com.esum.learnfarmore.domain.KnowledgeGraph
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.Session
+import com.esum.learnfarmore.domain.SessionUsage
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
 import kotlinx.coroutines.test.runTest
@@ -48,7 +49,7 @@ class GraphExtractorTest {
             record("r3", "Ice floats because it is less dense.", premises = listOf(seed.id)),
         ))
 
-        val graph = GraphExtractor(FixedClient(reply), { 7L }).extract(session(check("1")), seeded)
+        val graph = GraphExtractor(FixedClient(reply), { 7L }).extract(session(check("1")), seeded).graph
 
         assertEquals(listOf("Seed", "Ice is less dense than water.", "Ice floats because it is less dense."), graph.propositions.map { it.statement })
         assertEquals(listOf(seed.id), graph.propositions.last().premiseIds)
@@ -59,7 +60,7 @@ class GraphExtractorTest {
     fun keepsOnlyEvidenceThatPointsAtRealQuestions() = runTest {
         val reply = ModelReply("", listOf(record("r1", "Ice floats.", evidence = listOf("q1", "q404", "q1"))))
 
-        val graph = GraphExtractor(FixedClient(reply), { 7L }).extract(session(check("1")), KnowledgeGraph())
+        val graph = GraphExtractor(FixedClient(reply), { 7L }).extract(session(check("1")), KnowledgeGraph()).graph
 
         assertEquals(listOf("q1"), graph.propositions.single().evidence)
     }
@@ -85,5 +86,36 @@ class GraphExtractorTest {
     fun checksBeforeLastExtractionDoNotCount() {
         val messages = check("1") + check("2") + check("3")
         assertFalse(session(messages, graphedThrough = messages.size + 1).needsExtraction())
+    }
+
+    @Test
+    fun extractionSumsUsageAcrossSingleCallAndRetry() = runTest {
+        val singleReply = ModelReply(
+            "",
+            listOf(record("r1", "Ice floats.")),
+            usage = TokenUsage(input = 30, output = 10, cacheRead = 70),
+        )
+        val single = GraphExtractor(FixedClient(singleReply), { 7L }).extract(session(check("1")), KnowledgeGraph())
+        assertEquals(
+            SessionUsage(inputTokens = 30, outputTokens = 10, cacheReadTokens = 70, requests = 1),
+            single.usage,
+        )
+
+        val queue = ArrayDeque(
+            listOf(
+                ModelReply("Let me think.", emptyList(), usage = TokenUsage(input = 40, output = 5)),
+                ModelReply("", listOf(record("r2", "Ice is less dense.")), usage = TokenUsage(input = 20, output = 15, cacheRead = 60)),
+            ),
+        )
+        val retryClient = object : ModelClient {
+            override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply =
+                queue.removeFirst()
+        }
+        val retried = GraphExtractor(retryClient, { 7L }).extract(session(check("1")), KnowledgeGraph())
+        assertEquals(1, retried.graph.propositions.size)
+        assertEquals(
+            SessionUsage(inputTokens = 60, outputTokens = 20, cacheReadTokens = 60, requests = 2),
+            retried.usage,
+        )
     }
 }

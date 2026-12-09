@@ -46,12 +46,13 @@ class TeachingAgent(
                 throw ModelException("The model returned an empty reply.")
             }
             state = apply(state, reply).let { next ->
-                val input = reply.usage?.input
-                if (input != null && input > 0) {
-                    next.copy(session = next.session.copy(lastInputTokens = input))
-                } else {
-                    next
-                }
+                val totalInput = reply.usage?.totalInput
+                next.copy(
+                    session = next.session.copy(
+                        lastInputTokens = if (totalInput != null && totalInput > 0) totalInput else next.session.lastInputTokens,
+                        usage = next.session.usage + reply.usage,
+                    ),
+                )
             }
             onUpdate(state)
         }

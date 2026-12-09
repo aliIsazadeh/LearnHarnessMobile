@@ -9,6 +9,7 @@ import com.esum.learnfarmore.data.SettingsRepository
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.SessionPhase
+import com.esum.learnfarmore.domain.SessionUsage
 import com.esum.learnfarmore.domain.ToolCall
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -166,6 +167,10 @@ class ContextCompactorTest {
         assertEquals(null, out.lastInputTokens)
         assertEquals(99L, out.updatedAt)
         assertEquals(1, client.calls)
+        assertEquals(
+            SessionUsage(inputTokens = 100, outputTokens = 25, cacheReadTokens = 50, requests = 1),
+            out.usage,
+        )
         val projected = out.modelMessages()
         assertEquals(
             1,
@@ -212,8 +217,13 @@ class ContextCompactorTest {
 
         assertEquals(null, runner.states.value["s1"]?.error)
         assertTrue(client.completeCalls >= 2)
-        assertTrue(sessions.get("s1")!!.contextSummary.isNotBlank())
-        assertTrue(sessions.get("s1")!!.messages.any { it is LhMessage.Assistant && it.text == "Taught after compact." })
+        val saved = sessions.get("s1")!!
+        assertTrue(saved.contextSummary.isNotBlank())
+        assertTrue(saved.messages.any { it is LhMessage.Assistant && it.text == "Taught after compact." })
+        assertEquals(
+            SessionUsage(inputTokens = 1_500, outputTokens = 90, cacheReadTokens = 200, requests = 2),
+            saved.usage,
+        )
     }
 
     @Test
@@ -230,7 +240,7 @@ class ContextCompactorTest {
         override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
             calls++
             val text = if (summaries.isNotEmpty()) summaries.removeAt(0) else "Summary $calls"
-            return ModelReply(text, emptyList())
+            return ModelReply(text, emptyList(), usage = TokenUsage(input = 100, output = 25, cacheRead = 50))
         }
     }
 
@@ -240,7 +250,11 @@ class ContextCompactorTest {
         override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
             completeCalls++
             if (tools.isEmpty()) {
-                return ModelReply("Compacted overflow checkpoint.", emptyList())
+                return ModelReply(
+                    "Compacted overflow checkpoint.",
+                    emptyList(),
+                    usage = TokenUsage(input = 300, output = 50, cacheRead = 200),
+                )
             }
             if (completeCalls == 1) {
                 throw ModelException("prompt is too long: context_length_exceeded", 400)
