@@ -3,6 +3,7 @@ package com.esum.learnfarmore.agent
 import com.esum.learnfarmore.domain.KnowledgeGraph
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.Session
+import com.esum.learnfarmore.domain.SessionUsage
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
 
@@ -25,6 +26,11 @@ private fun Session.checkAnswersSince(index: Int): Int {
     return messages.drop(index).count { it is LhMessage.ToolResult && !it.isError && it.callId in checkIds }
 }
 
+data class ExtractionResult(
+    val graph: KnowledgeGraph,
+    val usage: SessionUsage = SessionUsage(),
+)
+
 /** Builds the knowledge graph from the conversation after the teacher has run, not during the lesson. */
 class GraphExtractor(
     private val client: ModelClient,
@@ -32,20 +38,23 @@ class GraphExtractor(
 ) {
 
     /** Records the propositions the learner now holds from messages not yet extracted. */
-    suspend fun extract(session: Session, graph: KnowledgeGraph): KnowledgeGraph {
+    suspend fun extract(session: Session, graph: KnowledgeGraph): ExtractionResult {
         val system = systemPrompt(graph)
         val messages = mutableListOf<LhMessage>(LhMessage.User(transcript(session.messages.drop(session.graphedThrough))))
         val prompt = PromptParts(stable = system)
         var reply = client.complete(prompt, messages, listOf(TeacherTools.recordPropositionSpec))
+        var usage = SessionUsage() + reply.usage
         if (reply.toolCalls.isEmpty()) {
             // Models sometimes answer in text instead of calling the tool; ask once more for the tool calls.
             messages += LhMessage.Assistant(reply.text)
             messages += LhMessage.User("Call record_proposition for each claim the learner now holds. If none, reply with no tool call.")
             reply = client.complete(prompt, messages, listOf(TeacherTools.recordPropositionSpec))
+            usage += reply.usage
         }
-        return reply.toolCalls
+        val updated = reply.toolCalls
             .filter { it.name == TeacherTools.RECORD_PROPOSITION }
             .fold(graph) { current, call -> record(call, current, session) }
+        return ExtractionResult(updated, usage)
     }
 
     private fun record(call: ToolCall, graph: KnowledgeGraph, session: Session): KnowledgeGraph {

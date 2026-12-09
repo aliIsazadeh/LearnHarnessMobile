@@ -12,11 +12,16 @@ import com.esum.learnfarmore.data.SavedToken
 import com.esum.learnfarmore.data.SessionDisplayMode
 import com.esum.learnfarmore.data.ThemeMode
 import com.esum.learnfarmore.data.ThemeStyle
+import com.esum.learnfarmore.domain.SessionUsage
 import com.esum.learnfarmore.sync.SyncException
+import com.esum.learnfarmore.ui.session.sumUsage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -76,6 +81,27 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _sync = MutableStateFlow(SyncUiState())
     val sync: StateFlow<SyncUiState> = _sync.asStateFlow()
+
+    data class UsageOverview(
+        val usage: SessionUsage = SessionUsage(),
+        val sessionCount: Int = 0,
+    )
+
+    val usageOverview: StateFlow<UsageOverview> = container.sessions.sessions
+        .map { list ->
+            UsageOverview(
+                usage = sumUsage(list.map { it.usage }),
+                sessionCount = list.count { it.usage.requests > 0 },
+            )
+        }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            UsageOverview(
+                usage = sumUsage(container.sessions.sessions.value.map { it.usage }),
+                sessionCount = container.sessions.sessions.value.count { it.usage.requests > 0 },
+            ),
+        )
 
     init {
         refreshStoredKey()

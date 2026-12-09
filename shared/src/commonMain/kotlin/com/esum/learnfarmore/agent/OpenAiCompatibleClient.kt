@@ -128,10 +128,14 @@ class OpenAiCompatibleClient(
                 message.content.orEmpty().trim(),
                 calls,
                 usage = parsed.usage?.let {
+                    val cached = it.promptTokensDetails?.cachedTokens?.coerceAtLeast(0)
+                    val uncachedInput = it.promptTokens?.let { prompt ->
+                        (prompt - (cached ?: 0)).coerceAtLeast(0)
+                    }
                     TokenUsage(
-                        input = it.promptTokens,
+                        input = uncachedInput,
                         output = it.completionTokens,
-                        cacheRead = it.promptTokensDetails?.cachedTokens,
+                        cacheRead = cached,
                         cacheWrite = null,
                     )
                 },

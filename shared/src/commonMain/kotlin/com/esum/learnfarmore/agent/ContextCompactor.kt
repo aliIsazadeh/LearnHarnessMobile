@@ -50,13 +50,16 @@ class ContextCompactor(
                 "What the learner holds and wants, from probing:\n${session.probeSummary}"
             else -> ""
         }
-        val summary = summarize(session, priorSummary, superseded)
-        if (summary.isBlank()) return session
+        val reply = summarize(session, priorSummary, superseded)
+        val updatedUsage = session.usage + reply.usage
+        val summary = reply.text.trim()
+        if (summary.isBlank()) return session.copy(usage = updatedUsage)
 
         return session.copy(
             contextSummary = summary,
             contextFrom = absoluteCut,
             lastInputTokens = null,
+            usage = updatedUsage,
             updatedAt = clock(),
         )
     }
@@ -65,7 +68,7 @@ class ContextCompactor(
         session: Session,
         priorSummary: String,
         superseded: List<LhMessage>,
-    ): String {
+    ): ModelReply {
         val prompt = PromptParts(
             stable = SUMMARIZER.trim(),
             dynamic = buildString {
@@ -91,12 +94,11 @@ class ContextCompactor(
             appendLine("## Conversation slice to compress")
             append(formatSlice(capMessagesForSummarizer(superseded, MAX_SUMMARIZER_SLICE_TOKENS)))
         }
-        val reply = client.complete(
+        return client.complete(
             prompt = prompt,
             messages = listOf(LhMessage.User(material)),
             tools = emptyList(),
         )
-        return reply.text.trim()
     }
 
     companion object {
