@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -435,7 +436,9 @@ fun RichText(
 
     val first = blocks.firstOrNull()
     if (blocks.size == 1 && first is RichBlock.Paragraph) {
-        val annotated = remember(first.text, colors) { parseInlineMarkdown(first.text, colors) }
+        val annotated = remember(first.text, colors.surfaceVariant, colors.onSurface) {
+            parseInlineMarkdown(first.text, colors)
+        }
         Text(
             text = annotated,
             style = style,
@@ -450,90 +453,104 @@ fun RichText(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        blocks.forEach { block ->
-            when (block) {
-                is RichBlock.Paragraph -> {
-                    val annotated = remember(block.text, colors) { parseInlineMarkdown(block.text, colors) }
-                    Text(
-                        text = annotated,
-                        style = style,
-                        color = color,
-                        textAlign = textAlign,
-                        modifier = if (textAlign != null) Modifier.fillMaxWidth() else Modifier,
-                    )
-                }
-
-                is RichBlock.Heading -> {
-                    val headingStyle = when (block.level) {
-                        1 -> MaterialTheme.typography.titleMedium
-                        2 -> MaterialTheme.typography.titleSmall
-                        else -> MaterialTheme.typography.labelLarge
+        blocks.forEachIndexed { blockIndex, block ->
+            key(blockIndex, block::class) {
+                when (block) {
+                    is RichBlock.Paragraph -> {
+                        val annotated = remember(block.text, colors.surfaceVariant, colors.onSurface) {
+                            parseInlineMarkdown(block.text, colors)
+                        }
+                        Text(
+                            text = annotated,
+                            style = style,
+                            color = color,
+                            textAlign = textAlign,
+                            modifier = if (textAlign != null) Modifier.fillMaxWidth() else Modifier,
+                        )
                     }
-                    val annotated = remember(block.text, colors) { parseInlineMarkdown(block.text, colors) }
-                    Text(
-                        text = annotated,
-                        style = headingStyle,
-                        color = color,
-                        textAlign = textAlign,
-                        modifier = if (textAlign != null) Modifier.fillMaxWidth() else Modifier,
-                    )
-                }
 
-                is RichBlock.BulletList -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        block.items.forEach { item ->
-                            val annotated = remember(item, colors) { parseInlineMarkdown(item, colors) }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Text(
-                                    text = "•",
-                                    style = style,
-                                    color = colors.primary,
-                                )
-                                Text(
-                                    text = annotated,
-                                    style = style,
-                                    color = color,
-                                    modifier = Modifier.weight(1f),
-                                )
+                    is RichBlock.Heading -> {
+                        val headingStyle = when (block.level) {
+                            1 -> MaterialTheme.typography.titleMedium
+                            2 -> MaterialTheme.typography.titleSmall
+                            else -> MaterialTheme.typography.labelLarge
+                        }
+                        val annotated = remember(block.text, colors.surfaceVariant, colors.onSurface) {
+                            parseInlineMarkdown(block.text, colors)
+                        }
+                        Text(
+                            text = annotated,
+                            style = headingStyle,
+                            color = color,
+                            textAlign = textAlign,
+                            modifier = if (textAlign != null) Modifier.fillMaxWidth() else Modifier,
+                        )
+                    }
+
+                    is RichBlock.BulletList -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            block.items.forEachIndexed { itemIndex, item ->
+                                key(itemIndex) {
+                                    val annotated = remember(item, colors.surfaceVariant, colors.onSurface) {
+                                        parseInlineMarkdown(item, colors)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        Text(
+                                            text = "•",
+                                            style = style,
+                                            color = colors.primary,
+                                        )
+                                        Text(
+                                            text = annotated,
+                                            style = style,
+                                            color = color,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                }
 
-                is RichBlock.NumberedList -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        block.items.forEachIndexed { index, item ->
-                            val annotated = remember(item, colors) { parseInlineMarkdown(item, colors) }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Text(
-                                    text = "${index + 1}.",
-                                    style = style,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.primary,
-                                )
-                                Text(
-                                    text = annotated,
-                                    style = style,
-                                    color = color,
-                                    modifier = Modifier.weight(1f),
-                                )
+                    is RichBlock.NumberedList -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            block.items.forEachIndexed { index, item ->
+                                key(index) {
+                                    val annotated = remember(item, colors.surfaceVariant, colors.onSurface) {
+                                        parseInlineMarkdown(item, colors)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        Text(
+                                            text = "${index + 1}.",
+                                            style = style,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colors.primary,
+                                        )
+                                        Text(
+                                            text = annotated,
+                                            style = style,
+                                            color = color,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                }
 
-                is RichBlock.CodeBlock -> RichCodeBlock(
-                    language = block.language,
-                    code = block.code,
-                )
+                    is RichBlock.CodeBlock -> RichCodeBlock(
+                        language = block.language,
+                        code = block.code,
+                    )
+                }
             }
         }
     }

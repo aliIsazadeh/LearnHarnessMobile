@@ -7,6 +7,11 @@ data class TangentMessage(
     val text: String,
 )
 
+data class TangentReply(
+    val text: String,
+    val usage: TokenUsage? = null,
+)
+
 /**
  * Stateless single-turn helper for quick mid-lesson side questions.
  * Never modifies [com.esum.learnfarmore.domain.Session], [com.esum.learnfarmore.domain.StepRun],
@@ -19,7 +24,19 @@ class TangentResponder(private val client: ModelClient) {
         goal: String,
         history: List<TangentMessage>,
         question: String,
-    ): String {
+    ): String = askWithUsage(
+        stepTitle = stepTitle,
+        goal = goal,
+        history = history,
+        question = question,
+    ).text
+
+    suspend fun askWithUsage(
+        stepTitle: String,
+        goal: String,
+        history: List<TangentMessage>,
+        question: String,
+    ): TangentReply {
         val trimmed = question.trim()
         require(trimmed.isNotEmpty()) { "Question must not be blank." }
         val messages = history.map {
@@ -34,7 +51,7 @@ class TangentResponder(private val client: ModelClient) {
         if (text.isBlank()) {
             throw ModelException("The model returned an empty reply.")
         }
-        return text
+        return TangentReply(text = text, usage = reply.usage)
     }
 
     companion object {

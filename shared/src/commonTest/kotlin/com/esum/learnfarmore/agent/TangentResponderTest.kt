@@ -73,4 +73,17 @@ class TangentResponderTest {
             responder.ask("Step", "Goal", emptyList(), "Quick question?")
         }
     }
+
+    @Test
+    fun askWithUsageReturnsNormalizedReplyAndTokenUsage() = runTest {
+        val usage = TokenUsage(input = 15, output = 25, cacheRead = 40)
+        val client = object : ModelClient {
+            override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply =
+                ModelReply("  Concise answer.  ", emptyList(), usage = usage)
+        }
+
+        val reply = TangentResponder(client).askWithUsage("Step", "Goal", emptyList(), "Quick question?")
+
+        assertEquals(TangentReply(text = "Concise answer.", usage = usage), reply)
+    }
 }

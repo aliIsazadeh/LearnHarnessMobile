@@ -539,4 +539,186 @@ class TeacherRunnerTest {
         reloadedGraph.load()
         assertEquals(inMemoryReview, reloadedGraph.graph.value.byId(prop.id)!!.review)
     }
+
+    @Test
+    fun fallsBackToMainModelWhenFastModelFailsInBackgroundTasks() = runTest {
+        val settingsRepo = SettingsRepository(store, MemorySecrets())
+        settingsRepo.addToken(
+            provider = ProviderKind.ANTHROPIC,
+            apiKey = "sk-ant-key",
+            model = "claude-sonnet-4-5",
+            fastModel = "claude-invalid-fast",
+        )
+        val mainCalls = mutableListOf<String>()
+
+        val runner = TeacherRunner(
+            sessions = sessions,
+            graph = graph,
+            settings = settingsRepo,
+            clientFor = { settings, _ ->
+                if (settings.model == "claude-invalid-fast") {
+                    object : ModelClient {
+                        override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+                            throw ModelException("Model not found: claude-invalid-fast", status = 404)
+                        }
+                    }
+                } else {
+                    object : ModelClient {
+                        override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+                            return when {
+                                tools.any { it.name == TeacherTools.RECORD_PROPOSITION } -> {
+                                    mainCalls += "extract"
+                                    ModelReply(
+                                        "",
+                                        listOf(ToolCall("r1", TeacherTools.RECORD_PROPOSITION, buildJsonObject { put("statement", "Moon pulls tides") })),
+                                    )
+                                }
+                                tools.any { it.name == TeacherTools.RECORD_STEP_DEBRIEF } -> {
+                                    mainCalls += "debrief"
+                                    ModelReply(
+                                        "",
+                                        listOf(
+                                            ToolCall(
+                                                "d1",
+                                                TeacherTools.RECORD_STEP_DEBRIEF,
+                                                buildJsonObject {
+                                                    put("summary", "Fallback debrief worked.")
+                                                    put("knowledge", "solid")
+                                                },
+                                            ),
+                                        ),
+                                    )
+                                }
+                                tools.isEmpty() -> {
+                                    mainCalls += "compact"
+                                    ModelReply("Fallback compacted summary.", emptyList())
+                                }
+                                else -> {
+                                    mainCalls += "teach"
+                                    ModelReply(
+                                        "Step complete.",
+                                        listOf(
+                                            ToolCall(
+                                                "done1",
+                                                TeacherTools.SET_STEP_STATUS,
+                                                buildJsonObject {
+                                                    put("step_id", "s1")
+                                                    put("status", "done")
+                                                },
+                                            ),
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            clock = { 10L },
+        )
+
+        val openRun = StepRun(stepId = "s1", attempt = 1, fromMessage = 1, toMessage = null, startedAt = 1L)
+        val padding = (1..10).map { LhMessage.User("Prior turn $it") }
+        val session = Session(
+            id = "s-fallback",
+            goal = "Tides",
+            createdAt = 0L,
+            updatedAt = 0L,
+            phase = SessionPhase.TEACHING,
+            messages = padding + listOf(
+                LhMessage.Assistant("", listOf(ToolCall("q1", TeacherTools.ASK_QUESTION, buildJsonObject { put("prompt", "Why?"); put("purpose", "check") }))),
+                LhMessage.ToolResult("q1", """{"answer":"Gravity","confidence":"CONFIDENT"}"""),
+            ),
+            plan = listOf(PlanStep("s1", "Step 1", status = StepStatus.ACTIVE)),
+            stepRuns = listOf(openRun),
+            lastInputTokens = 300_000,
+        )
+        sessions.save(session)
+
+        runner.start("s-fallback")
+        val finalStates = runner.states.first { s ->
+            val st = s["s-fallback"]
+            st != null && !st.running && !st.debriefing
+        }
+
+        assertEquals(null, finalStates["s-fallback"]?.error)
+        assertEquals(null, finalStates["s-fallback"]?.debriefError)
+        assertEquals(listOf("compact", "teach", "extract", "debrief"), mainCalls)
+        assertEquals("Fallback debrief worked.", sessions.get("s-fallback")!!.stepRuns.single().debrief?.summary)
+        assertEquals("Moon pulls tides", graph.graph.value.propositions.single().statement)
+    }
+
+    @Test
+    fun extractionFailureDoesNotFailTurnOrSkipDebrief() = runTest {
+        val failingExtractionClient = object : ModelClient {
+            override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply {
+                return when {
+                    tools.any { it.name == TeacherTools.RECORD_PROPOSITION } ->
+                        throw ModelException("Transient extractor outage", status = 503)
+                    tools.any { it.name == TeacherTools.RECORD_STEP_DEBRIEF } ->
+                        ModelReply(
+                            "",
+                            listOf(
+                                ToolCall(
+                                    "d1",
+                                    TeacherTools.RECORD_STEP_DEBRIEF,
+                                    buildJsonObject {
+                                        put("summary", "Step debrief succeeded.")
+                                        put("knowledge", "solid")
+                                    },
+                                ),
+                            ),
+                        )
+                    else ->
+                        ModelReply(
+                            "Done.",
+                            listOf(
+                                ToolCall(
+                                    "st1",
+                                    TeacherTools.SET_STEP_STATUS,
+                                    buildJsonObject {
+                                        put("step_id", "s1")
+                                        put("status", "done")
+                                    },
+                                ),
+                            ),
+                        )
+                }
+            }
+        }
+        val session = Session(
+            id = "s-ext-fail",
+            goal = "Tides",
+            createdAt = 0L,
+            updatedAt = 0L,
+            phase = SessionPhase.TEACHING,
+            messages = listOf(
+                LhMessage.User("seed"),
+                LhMessage.Assistant("", listOf(ToolCall("q1", TeacherTools.ASK_QUESTION, buildJsonObject { put("prompt", "Why?"); put("purpose", "check") }))),
+                LhMessage.ToolResult("q1", """{"answer":"Gravity","confidence":"CONFIDENT"}"""),
+            ),
+            plan = listOf(PlanStep("s1", "Step 1", status = StepStatus.PENDING)),
+        ).withStepRunStarted(PlanStep("s1", "Step 1"), now = 1L)
+        sessions.save(session)
+
+        val runner = TeacherRunner(
+            sessions = sessions,
+            graph = graph,
+            settings = SettingsRepository(store, MemorySecrets("api_key_anthropic" to "key")),
+            clientFor = { _, _ -> failingExtractionClient },
+            clock = { 20L },
+        )
+
+        runner.start("s-ext-fail")
+        val finalStates = runner.states.first { s ->
+            val st = s["s-ext-fail"]
+            st != null && !st.running && !st.debriefing
+        }
+
+        assertEquals(null, finalStates["s-ext-fail"]?.error)
+        assertEquals(null, finalStates["s-ext-fail"]?.debriefError)
+        val stored = sessions.get("s-ext-fail")!!
+        assertEquals(0, stored.graphedThrough)
+        assertEquals("Step debrief succeeded.", stored.stepRuns.single().debrief?.summary)
+    }
 }

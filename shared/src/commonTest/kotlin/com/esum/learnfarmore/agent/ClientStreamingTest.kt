@@ -192,4 +192,31 @@ class ClientStreamingTest {
         assertEquals("JSON response", reply.text)
         assertEquals(TokenUsage(input = 12, output = 3), reply.usage)
     }
+
+    @Test
+    fun anthropicAndOpenAiThrowOnPrematureStreamEof() = runTest {
+        val anthropicEngine = MockEngine {
+            respond(
+                content = """data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Halfway"}}""" + "\n",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "text/event-stream"),
+            )
+        }
+        val anthropic = AnthropicClient(HttpClient(anthropicEngine), json, "sk-test", "claude-sonnet-4-5", "")
+        assertFailsWith<ModelException> {
+            anthropic.completeStream(prompt, messages, emptyList()) {}
+        }
+
+        val openAiEngine = MockEngine {
+            respond(
+                content = """data: {"choices":[{"delta":{"content":"Halfway"}}]}""" + "\n",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "text/event-stream"),
+            )
+        }
+        val openAi = OpenAiCompatibleClient(HttpClient(openAiEngine), json, "sk-test", "gpt-5", "")
+        assertFailsWith<ModelException> {
+            openAi.completeStream(prompt, messages, emptyList()) {}
+        }
+    }
 }

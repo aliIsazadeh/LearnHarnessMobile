@@ -97,6 +97,8 @@ class TeachingAgent(
             .flatMap { it.toolCalls }
             .mapNotNull { it.toQuestion() }
             .count { it.purpose == QuestionPurpose.PRACTICE && it.callId in answeredIds }
+        val practiceScoreCallsInTurn = reply.toolCalls.count { it.name == TeacherTools.RECORD_PRACTICE_RESULT }
+        val scoredPropsInTurn = mutableSetOf<String>()
 
         reply.toolCalls.forEach { call ->
             val question = call.toQuestion()
@@ -188,15 +190,21 @@ class TeachingAgent(
                             val outcomeEnum = if (passed) PracticeOutcome.PASSED else PracticeOutcome.FAILED
                             practiceResults = practiceResults.filterNot { it.propositionId == id } +
                                 PracticeResult(id, outcomeEnum)
-                            graph.byId(id)?.let { proposition ->
-                                val confidence = latestPracticeAnswerConfidence(state.session.messages)
-                                val updatedReview = ReviewScheduler.nextReviewState(
-                                    current = proposition.review,
-                                    outcome = outcomeEnum,
-                                    confidence = confidence,
-                                    now = clock(),
-                                )
-                                graph = graph.withUpdatedReview(id, updatedReview)
+                            if (scoredPropsInTurn.add(id) && shouldUpdateReview(state.session.messages, id)) {
+                                graph.byId(id)?.let { proposition ->
+                                    val confidence = if (practiceScoreCallsInTurn == 1) {
+                                        latestPracticeAnswerConfidence(state.session.messages)
+                                    } else {
+                                        null
+                                    }
+                                    val updatedReview = ReviewScheduler.nextReviewState(
+                                        current = proposition.review,
+                                        outcome = outcomeEnum,
+                                        confidence = confidence,
+                                        now = clock(),
+                                    )
+                                    graph = graph.withUpdatedReview(id, updatedReview)
+                                }
                             }
                         }
                     }
@@ -236,6 +244,35 @@ class TeachingAgent(
 
     companion object {
         const val DEFAULT_MAX_STEP_QUESTIONS = 6
+    }
+
+    private fun shouldUpdateReview(messages: List<LhMessage>, propositionId: String): Boolean {
+        val practiceQuestionIds = messages.asSequence()
+            .filterIsInstance<LhMessage.Assistant>()
+            .flatMap { it.toolCalls.asSequence() }
+            .filter { it.toQuestion()?.purpose == QuestionPurpose.PRACTICE }
+            .mapTo(HashSet()) { it.id }
+        val succeededCallIds = messages.asSequence()
+            .filterIsInstance<LhMessage.ToolResult>()
+            .filter { !it.isError }
+            .mapTo(HashSet()) { it.callId }
+        for (index in messages.lastIndex downTo 0) {
+            when (val message = messages[index]) {
+                is LhMessage.ToolResult -> {
+                    if (!message.isError && message.callId in practiceQuestionIds) return true
+                }
+                is LhMessage.Assistant -> {
+                    val scoredHere = message.toolCalls.any {
+                        it.name == TeacherTools.RECORD_PRACTICE_RESULT &&
+                            it.id in succeededCallIds &&
+                            it.arguments.string("proposition_id")?.trim() == propositionId
+                    }
+                    if (scoredHere) return false
+                }
+                is LhMessage.User -> Unit
+            }
+        }
+        return true
     }
 
     private fun latestPracticeAnswerConfidence(messages: List<LhMessage>): Confidence? {

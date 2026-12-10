@@ -254,6 +254,17 @@ class SettingsRepository(
                         )
                     } else {
                         val matching = current.savedTokens.firstOrNull { it.provider == settings.provider }
+                        val updatedTokens = if (matching != null) {
+                            current.savedTokens.map { token ->
+                                if (token.id == matching.id) {
+                                    token.copy(model = cleanModel, baseUrl = cleanBaseUrl, fastModel = cleanFastModel)
+                                } else {
+                                    token
+                                }
+                            }
+                        } else {
+                            current.savedTokens
+                        }
                         current.copy(
                             provider = settings.provider,
                             model = cleanModel,
@@ -266,6 +277,7 @@ class SettingsRepository(
                             normalAccentColor = settings.normalAccentColor,
                             fontSize = settings.fontSize,
                             language = settings.language,
+                            savedTokens = updatedTokens,
                             activeTokenId = matching?.id,
                         )
                     }

@@ -25,9 +25,12 @@ class OpenAiSseParser(
 
     var done: Boolean = false
         private set
+    private var sawFinishReason = false
+    val completed: Boolean get() = done || sawFinishReason
 
     private val textBuffer = StringBuilder()
     private val toolCalls = mutableMapOf<Int, ToolCallAccumulator>()
+    private var lastToolCallIndex: Int? = null
     private var hasUsage = false
     private var inputTokens: Int? = null
     private var outputTokens: Int? = null
@@ -48,6 +51,11 @@ class OpenAiSseParser(
         val chunk = runCatching { json.decodeFromString(OpenAiSseChunk.serializer(), payload) }
             .getOrNull() ?: return
 
+        chunk.error?.let { err ->
+            val message = err.message?.takeIf { it.isNotBlank() } ?: "Stream error"
+            throw ModelException(message)
+        }
+
         chunk.usage?.let { usage ->
             hasUsage = true
             usage.promptTokens?.let { inputTokens = it }
@@ -55,7 +63,11 @@ class OpenAiSseParser(
             usage.promptTokensDetails?.cachedTokens?.let { cacheReadTokens = it }
         }
 
-        val delta = chunk.choices.firstOrNull()?.delta ?: return
+        val choice = chunk.choices.firstOrNull()
+        if (!choice?.finishReason.isNullOrBlank()) {
+            sawFinishReason = true
+        }
+        val delta = choice?.delta ?: return
         val content = delta.content
         if (!content.isNullOrEmpty()) {
             textBuffer.append(content)
@@ -63,7 +75,12 @@ class OpenAiSseParser(
         }
 
         delta.toolCalls.orEmpty().forEach { tc ->
-            val index = tc.index ?: toolCalls.size
+            val index = tc.index ?: if (tc.id.isNullOrBlank() && tc.function?.name.isNullOrBlank() && lastToolCallIndex != null) {
+                lastToolCallIndex!!
+            } else {
+                toolCalls.size
+            }
+            lastToolCallIndex = index
             val acc = toolCalls.getOrPut(index) { ToolCallAccumulator() }
             if (!tc.id.isNullOrBlank()) acc.id = tc.id
             tc.function?.name?.let { acc.name.append(it) }
@@ -82,7 +99,9 @@ class OpenAiSseParser(
                     JsonObject(emptyMap())
                 } else {
                     runCatching { json.parseToJsonElement(rawArgs).jsonObject }
-                        .getOrElse { JsonObject(emptyMap()) }
+                        .getOrElse {
+                            throw ModelException("Incomplete or malformed tool call arguments for '$name'.")
+                        }
                 }
                 ToolCall(id = acc.id, name = name, arguments = args)
             }
@@ -110,11 +129,18 @@ class OpenAiSseParser(
 private data class OpenAiSseChunk(
     val choices: List<OpenAiSseChoice> = emptyList(),
     val usage: OpenAiSseUsage? = null,
+    val error: OpenAiSseError? = null,
+)
+
+@Serializable
+private data class OpenAiSseError(
+    val message: String? = null,
 )
 
 @Serializable
 private data class OpenAiSseChoice(
     val delta: OpenAiSseDelta? = null,
+    @SerialName("finish_reason") val finishReason: String? = null,
 )
 
 @Serializable

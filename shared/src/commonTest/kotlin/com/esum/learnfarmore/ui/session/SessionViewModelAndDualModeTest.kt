@@ -9,6 +9,7 @@ import com.esum.learnfarmore.agent.PromptParts
 import com.esum.learnfarmore.agent.QuestionPurpose
 import com.esum.learnfarmore.agent.TangentMessage
 import com.esum.learnfarmore.agent.TeacherTools
+import com.esum.learnfarmore.agent.TokenUsage
 import com.esum.learnfarmore.agent.ToolSpec
 import com.esum.learnfarmore.agent.lessonStage
 import com.esum.learnfarmore.agent.newSession
@@ -21,6 +22,7 @@ import com.esum.learnfarmore.domain.LearnerAnswer
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.SessionPhase
+import com.esum.learnfarmore.domain.SessionUsage
 import com.esum.learnfarmore.domain.StepRun
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
@@ -454,5 +456,66 @@ class SessionViewModelAndDualModeTest {
         assertTrue(failedState.tangent.messages.isEmpty())
         assertEquals("Why blue?", failedState.tangent.input)
         assertEquals(initialMessages, container.sessions.get("s1")!!.messages)
+    }
+
+    @Test
+    fun tangentUsesFastModelAndRecordsSessionUsageWithoutTouchingTranscript() = runTest {
+        container.settings.save(
+            container.settings.settings.value.copy(
+                model = "claude-sonnet-4-5",
+                fastModel = "claude-haiku-4-5",
+            ),
+            apiKey = "sk-ant-test",
+        )
+        val run = StepRun(
+            stepId = "s1",
+            attempt = 1,
+            fromMessage = 1,
+            toMessage = null,
+            startedAt = 10L,
+            stepTitle = "Wave scattering",
+        )
+        val initialMessages = listOf(
+            LhMessage.User("Why is the sky blue?"),
+            LhMessage.Assistant("Ready.", emptyList()),
+        )
+        val session = newSession("s-tan-usage", "Why is the sky blue?", 10L).copy(
+            updatedAt = 20L,
+            phase = SessionPhase.TEACHING,
+            plan = listOf(PlanStep("s1", "Wave scattering", status = StepStatus.ACTIVE)),
+            stepRuns = listOf(run),
+            messages = initialMessages,
+        )
+        container.sessions.save(session)
+
+        val usedModels = mutableListOf<String>()
+        val vm = SessionViewModel("s-tan-usage", container) { settings, _ ->
+            usedModels += settings.model
+            object : ModelClient {
+                override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply =
+                    ModelReply(
+                        text = "Blue has a shorter wavelength.",
+                        toolCalls = emptyList(),
+                        usage = TokenUsage(input = 12, output = 18, cacheRead = 30),
+                    )
+            }
+        }
+
+        vm.openTangent()
+        vm.setTangentInput("Why shorter?")
+        vm.sendTangentQuestion("Wave scattering")
+
+        val done = vm.state.first { it.tangent.messages.size == 2 && !it.tangent.loading }
+        assertEquals(listOf("claude-haiku-4-5"), usedModels)
+        assertEquals("Blue has a shorter wavelength.", done.tangent.messages.last().text)
+
+        val stored = container.sessions.get("s-tan-usage")!!
+        assertEquals(initialMessages, stored.messages)
+        assertEquals(listOf(run), stored.stepRuns)
+        assertEquals(20L, stored.updatedAt)
+        assertEquals(
+            SessionUsage(inputTokens = 12, outputTokens = 18, cacheReadTokens = 30, requests = 1),
+            stored.usage,
+        )
     }
 }

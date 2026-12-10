@@ -43,36 +43,41 @@ class SseParserTest {
         )
 
         lines.forEach(parser::feedLine)
+        assertTrue(parser.completed)
         val reply = parser.build()
 
-        assertEquals(listOf("First ", "part.", "Second part."), deltas)
+        assertEquals(listOf("First ", "part.", "\n\n", "Second part."), deltas)
         assertEquals("First part.\n\nSecond part.", reply.text)
         assertTrue(reply.toolCalls.isEmpty())
         assertEquals(TokenUsage(input = 120, output = 42, cacheRead = 90, cacheWrite = 30), reply.usage)
     }
 
     @Test
-    fun anthropicAccumulatesSplitToolUseJsonAndFallsBackOnEmptyOrMalformed() {
+    fun anthropicAccumulatesSplitToolUseJsonAndRejectsMalformedJson() {
         val parser = AnthropicSseParser(json)
         val lines = listOf(
             """data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"ask_question","input":{}}}""",
             """data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"prompt\":\"Why"}}""",
             """data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"?\",\"purpose\":\"check\"}"}}""",
             """data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_2","name":"note_learner_model","input":{}}}""",
-            """data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_3","name":"set_plan","input":{}}}""",
-            """data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{broken"}}""",
         )
 
         lines.forEach(parser::feedLine)
         val reply = parser.build()
 
-        assertEquals(3, reply.toolCalls.size)
+        assertEquals(2, reply.toolCalls.size)
         assertEquals("toolu_1", reply.toolCalls[0].id)
         assertEquals("ask_question", reply.toolCalls[0].name)
         assertEquals(JsonPrimitive("Why?"), reply.toolCalls[0].arguments["prompt"])
         assertEquals(JsonObject(emptyMap()), reply.toolCalls[1].arguments)
-        assertEquals(JsonObject(emptyMap()), reply.toolCalls[2].arguments)
         assertNull(reply.usage)
+
+        val brokenParser = AnthropicSseParser(json)
+        brokenParser.feedLine("""data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_3","name":"set_plan","input":{}}}""")
+        brokenParser.feedLine("""data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{broken"}}""")
+        assertFailsWith<ModelException> {
+            brokenParser.build()
+        }
     }
 
     @Test
@@ -125,7 +130,7 @@ class SseParserTest {
     }
 
     @Test
-    fun openAiHandlesMalformedLinesMissingUsageAndMalformedToolArgs() {
+    fun openAiHandlesMalformedLinesMissingUsageAndRejectsMalformedToolArgs() {
         val parser = OpenAiSseParser(json)
         assertFalse(parser.done)
         listOf(
@@ -136,10 +141,31 @@ class SseParserTest {
         ).forEach(parser::feedLine)
 
         assertFalse(parser.done)
-        val reply = parser.build()
-        assertEquals("", reply.text)
+        assertFailsWith<ModelException> {
+            parser.build()
+        }
+    }
+
+    @Test
+    fun openAiThrowsOnMidStreamErrorAndTracksContinuationWithoutIndex() {
+        val errorParser = OpenAiSseParser(json)
+        errorParser.feedLine("""data: {"choices":[{"delta":{"content":"Partial"}}]}""")
+        val err = assertFailsWith<ModelException> {
+            errorParser.feedLine("""data: {"error":{"message":"Rate limit exceeded"}}""")
+        }
+        assertEquals("Rate limit exceeded", err.message)
+
+        val toolParser = OpenAiSseParser(json)
+        listOf(
+            """data: {"choices":[{"delta":{"tool_calls":[{"id":"call_1","function":{"name":"ask_question","arguments":"{\"prompt\":"}}]}}]}""",
+            """data: {"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"\"Why?\"}"}}]}}]}""",
+            """data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""",
+        ).forEach(toolParser::feedLine)
+
+        assertTrue(toolParser.completed)
+        val reply = toolParser.build()
         assertEquals(1, reply.toolCalls.size)
-        assertEquals(JsonObject(emptyMap()), reply.toolCalls[0].arguments)
-        assertNull(reply.usage)
+        assertEquals("call_1", reply.toolCalls.single().id)
+        assertEquals(JsonPrimitive("Why?"), reply.toolCalls.single().arguments["prompt"])
     }
 }

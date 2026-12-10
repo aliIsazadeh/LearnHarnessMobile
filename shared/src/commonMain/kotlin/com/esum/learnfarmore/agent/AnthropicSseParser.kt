@@ -27,13 +27,28 @@ class AnthropicSseParser(
         ) : BlockAccumulator
     }
 
+    var completed: Boolean = false
+        private set
+
     private var currentEvent: String? = null
     private val blocks = mutableMapOf<Int, BlockAccumulator>()
+    private var hasEmittedText = false
+    private var pendingBlockSeparator = false
     private var hasUsage = false
     private var inputTokens: Int? = null
     private var outputTokens: Int? = null
     private var cacheReadTokens: Int? = null
     private var cacheWriteTokens: Int? = null
+
+    private fun emitText(chunk: String) {
+        if (chunk.isEmpty()) return
+        if (pendingBlockSeparator) {
+            onTextDelta("\n\n")
+            pendingBlockSeparator = false
+        }
+        onTextDelta(chunk)
+        hasEmittedText = true
+    }
 
     fun feedLine(rawLine: String) {
         val line = rawLine.trimEnd('\r')
@@ -59,11 +74,14 @@ class AnthropicSseParser(
                 val block = event.contentBlock ?: return
                 when (block.type) {
                     "text" -> {
+                        if (hasEmittedText) {
+                            pendingBlockSeparator = true
+                        }
                         val acc = BlockAccumulator.Text()
                         val initial = block.text.orEmpty()
                         if (initial.isNotEmpty()) {
                             acc.buffer.append(initial)
-                            onTextDelta(initial)
+                            emitText(initial)
                         }
                         blocks[index] = acc
                     }
@@ -85,7 +103,7 @@ class AnthropicSseParser(
                         val acc = blocks.getOrPut(index) { BlockAccumulator.Text() } as? BlockAccumulator.Text ?: return
                         if (text.isNotEmpty()) {
                             acc.buffer.append(text)
-                            onTextDelta(text)
+                            emitText(text)
                         }
                     }
                     "input_json_delta" -> {
@@ -98,6 +116,12 @@ class AnthropicSseParser(
             "message_delta" -> {
                 event.usage?.let(::recordUsage)
                 event.message?.usage?.let(::recordUsage)
+                if (!event.delta?.stopReason.isNullOrBlank()) {
+                    completed = true
+                }
+            }
+            "message_stop" -> {
+                completed = true
             }
             "error" -> {
                 val message = event.error?.message?.takeIf { it.isNotBlank() } ?: "Anthropic stream error"
@@ -117,7 +141,9 @@ class AnthropicSseParser(
                 val rawJson = block.inputJson.toString()
                 val args = if (rawJson.isNotBlank()) {
                     runCatching { json.parseToJsonElement(rawJson).jsonObject }
-                        .getOrElse { JsonObject(emptyMap()) }
+                        .getOrElse {
+                            throw ModelException("Incomplete or malformed tool call arguments for '${block.name}'.")
+                        }
                 } else {
                     block.initialInput ?: JsonObject(emptyMap())
                 }
@@ -175,6 +201,7 @@ private data class AnthropicSseDelta(
     val type: String? = null,
     val text: String? = null,
     @SerialName("partial_json") val partialJson: String? = null,
+    @SerialName("stop_reason") val stopReason: String? = null,
 )
 
 @Serializable

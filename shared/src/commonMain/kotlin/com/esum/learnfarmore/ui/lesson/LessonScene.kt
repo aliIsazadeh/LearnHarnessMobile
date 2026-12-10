@@ -65,6 +65,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -584,11 +585,31 @@ internal fun FocusLessonView(
 ) {
     val colors = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
-    var deck by remember(deckKey) { mutableStateOf(FocusDeckState().syncWith(items)) }
+    var savedIndex by rememberSaveable(deckKey) { mutableStateOf(-1) }
+    var deck by remember(deckKey) {
+        val synced = FocusDeckState().syncWith(items)
+        val restored = if (savedIndex in 0 until synced.totalCards) synced.jumpTo(savedIndex) else synced
+        mutableStateOf(restored)
+    }
 
     LaunchedEffect(items) {
         deck = deck.syncWith(items)
     }
+
+    LaunchedEffect(deck.currentIndex, deck.totalCards) {
+        if (deck.totalCards > 0) {
+            savedIndex = deck.currentIndex
+        }
+    }
+
+    val isStreamingCardVisible = running && streamingText.isNotBlank() && deck.isOnLatest
+    val bottomMode = resolveFocusBottomBar(
+        deck = deck,
+        status = status,
+        running = running,
+        error = error,
+        missingKey = missingKey,
+    )
 
     Column(modifier = modifier) {
         if (deck.totalCards > 0) {
@@ -612,136 +633,169 @@ internal fun FocusLessonView(
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
-            AnimatedContent(
-                targetState = deck.currentCard,
-                transitionSpec = {
-                    val forward = deck.navigationDirection >= 0
-                    val enter = slideInHorizontally(tween(200)) { width ->
-                        if (forward) width / 3 else -width / 3
-                    } + fadeIn(tween(200))
-                    val exit = slideOutHorizontally(tween(180)) { width ->
-                        if (forward) -width / 3 else width / 3
-                    } + fadeOut(tween(160))
-                    (enter togetherWith exit).using(SizeTransform(clip = false))
-                },
-                contentKey = { it?.key ?: "empty" },
-                label = "FocusCardTransition",
-                modifier = Modifier.fillMaxSize(),
-            ) { card ->
-                if (card == null) {
-                    if (!running && error == null) {
-                        Box(
-                            modifier = Modifier.fillMaxSize().padding(24.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "Preparing your lesson…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.onSurfaceVariant,
-                            )
+            if (isStreamingCardVisible) {
+                FocusStreamingCard(
+                    streamingText = streamingText,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                AnimatedContent(
+                    targetState = deck.currentCard,
+                    transitionSpec = {
+                        val forward = deck.navigationDirection >= 0
+                        val enter = slideInHorizontally(tween(200)) { width ->
+                            if (forward) width / 3 else -width / 3
+                        } + fadeIn(tween(200))
+                        val exit = slideOutHorizontally(tween(180)) { width ->
+                            if (forward) -width / 3 else width / 3
+                        } + fadeOut(tween(160))
+                        (enter togetherWith exit).using(SizeTransform(clip = false))
+                    },
+                    contentKey = { it?.key ?: "empty" },
+                    label = "FocusCardTransition",
+                    modifier = Modifier.fillMaxSize(),
+                ) { card ->
+                    if (card == null) {
+                        if (!running && error == null) {
+                            Box(
+                                modifier = Modifier.fillMaxSize().padding(24.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "Preparing your lesson…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
                         }
+                    } else {
+                        FocusCardBody(
+                            card = card,
+                            expandedAnsweredIds = expandedAnsweredIds,
+                            onToggleAnsweredExpanded = onToggleAnsweredExpanded,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
-                } else {
-                    FocusCardBody(
-                        card = card,
-                        expandedAnsweredIds = expandedAnsweredIds,
-                        onToggleAnsweredExpanded = onToggleAnsweredExpanded,
-                        modifier = Modifier.fillMaxSize(),
-                    )
                 }
             }
         }
 
-        HorizontalDivider(color = colors.outlineVariant)
-        Surface(color = colors.surface) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-            ) {
-                when (
-                    val bottomMode = resolveFocusBottomBar(
-                        deck = deck,
-                        status = status,
-                        running = running,
-                        error = error,
-                        missingKey = missingKey,
-                    )
+        val showBottomSurface = !(isStreamingCardVisible && bottomMode is FocusBottomBarMode.Thinking)
+        if (showBottomSurface) {
+            HorizontalDivider(color = colors.outlineVariant)
+            Surface(color = colors.surface) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
                 ) {
-                    FocusBottomBarMode.NextCard -> Button(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            deck = deck.goNext()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text("Next")
-                    }
+                    when (bottomMode) {
+                        FocusBottomBarMode.NextCard -> Button(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                deck = deck.goNext()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("Next")
+                        }
 
-                    is FocusBottomBarMode.AnswerQuestion -> Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 340.dp)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        AnswerDock(
-                            question = bottomMode.question,
-                            draftQuestionId = draftQuestionId,
-                            draftAnswer = draftAnswer,
-                            draftThinking = draftThinking,
-                            draftConfidence = draftConfidence,
-                            onAnswerChange = { value -> onAnswerChange(bottomMode.question.callId, value) },
-                            onThinkingChange = { value -> onThinkingChange(bottomMode.question.callId, value) },
-                            onConfidenceSelect = { value -> onConfidenceSelect(bottomMode.question.callId, value) },
-                            onSubmit = { onSubmitAnswer(bottomMode.question) },
-                        )
-                    }
+                        is FocusBottomBarMode.AnswerQuestion -> Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 340.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            AnswerDock(
+                                question = bottomMode.question,
+                                draftQuestionId = draftQuestionId,
+                                draftAnswer = draftAnswer,
+                                draftThinking = draftThinking,
+                                draftConfidence = draftConfidence,
+                                onAnswerChange = { value -> onAnswerChange(bottomMode.question.callId, value) },
+                                onThinkingChange = { value -> onThinkingChange(bottomMode.question.callId, value) },
+                                onConfidenceSelect = { value -> onConfidenceSelect(bottomMode.question.callId, value) },
+                                onSubmit = { onSubmitAnswer(bottomMode.question) },
+                            )
+                        }
 
-                    is FocusBottomBarMode.AnsweredFeedback -> Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        bottomMode.feedback?.let { AnswerFeedbackBanner(it) }
-                        if (bottomMode.waitingForTeacher) {
-                            if (streamingText.isNotBlank()) {
-                                StreamingTeacherBlock(streamingText)
-                            } else {
+                        is FocusBottomBarMode.AnsweredFeedback -> Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            bottomMode.feedback?.let { AnswerFeedbackBanner(it) }
+                            if (bottomMode.waitingForTeacher && !isStreamingCardVisible) {
                                 ThinkingCard()
                             }
                         }
-                    }
 
-                    FocusBottomBarMode.Thinking -> if (streamingText.isNotBlank()) {
-                        StreamingTeacherBlock(streamingText)
-                    } else {
-                        ThinkingCard()
-                    }
+                        FocusBottomBarMode.Thinking -> ThinkingCard()
 
-                    is FocusBottomBarMode.Error -> ErrorPanel(
-                        message = bottomMode.message,
-                        missingKey = bottomMode.missingKey,
-                        onRetry = onRetry,
-                        onOpenSettings = onOpenSettings,
-                    )
+                        is FocusBottomBarMode.Error -> ErrorPanel(
+                            message = bottomMode.message,
+                            missingKey = bottomMode.missingKey,
+                            onRetry = onRetry,
+                            onOpenSettings = onOpenSettings,
+                        )
 
-                    FocusBottomBarMode.Composer -> Composer(
-                        text = composerText,
-                        onTextChange = onComposerTextChange,
-                        onSend = onSendComposerMessage,
-                    )
+                        FocusBottomBarMode.Composer -> Composer(
+                            text = composerText,
+                            onTextChange = onComposerTextChange,
+                            onSend = onSendComposerMessage,
+                        )
 
-                    FocusBottomBarMode.Continue -> Button(
-                        onClick = onContinue,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Text(continueLabel)
+                        FocusBottomBarMode.Continue -> Button(
+                            onClick = onContinue,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text(continueLabel)
+                        }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusStreamingCard(
+    streamingText: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val scrollState = rememberScrollState()
+    LaunchedEffect(streamingText.length) {
+        if (scrollState.maxValue - scrollState.value <= 200) {
+            scrollState.scrollTo(scrollState.maxValue)
+        }
+    }
+    Column(
+        modifier = modifier
+            .verticalScroll(scrollState)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.outlineVariant),
+            shadowElevation = 1.dp,
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "EXPLANATION",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.primary,
+                )
+                StreamingTeacherBlock(streamingText)
             }
         }
     }

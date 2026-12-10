@@ -80,9 +80,16 @@ class TeacherRunner(
                         return@withLock
                     }
                     val bgModel = provider.backgroundModel()
-                    val client = clientFor(provider.copy(model = bgModel), apiKey)
+                    val bgClient = clientFor(provider.copy(model = bgModel), apiKey)
                     val stats = stepStats(session.gradedAnswersInRun(run, json))
-                    val result = StepDebriefer(client).debrief(session, run, stats)
+                    val result = try {
+                        StepDebriefer(bgClient).debrief(session, run, stats)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (bgModel == provider.model) throw e
+                        StepDebriefer(clientFor(provider, apiKey)).debrief(session, run, stats)
+                    }
                     sessions.get(sessionId)?.let { latest ->
                         val withUsage = latest.copy(usage = latest.usage + result.usage)
                         if (result.debrief != null) {
@@ -129,28 +136,36 @@ class TeacherRunner(
         if (!started) return
         scope.launch {
             var result = RunState(turnId = turnId)
+            val streamBuffer = StringBuilder()
             try {
                 if (input != null) sessions.get(sessionId)?.let { sessions.save(input(it)) }
                 result = turnLock.withLock {
                     teach(
                         sessionId = sessionId,
                         onStreamDelta = { delta ->
-                            _states.update { current ->
-                                val prev = current[sessionId]
-                                if (prev?.turnId == turnId && prev.running) {
-                                    current + (sessionId to prev.copy(streamingText = prev.streamingText + delta))
-                                } else {
-                                    current
+                            if (delta.isNotEmpty()) {
+                                streamBuffer.append(delta)
+                                val snapshot = streamBuffer.toString()
+                                _states.update { current ->
+                                    val prev = current[sessionId]
+                                    if (prev?.turnId == turnId && prev.running) {
+                                        current + (sessionId to prev.copy(streamingText = snapshot))
+                                    } else {
+                                        current
+                                    }
                                 }
                             }
                         },
                         onStreamReset = {
-                            _states.update { current ->
-                                val prev = current[sessionId]
-                                if (prev?.turnId == turnId && prev.streamingText.isNotEmpty()) {
-                                    current + (sessionId to prev.copy(streamingText = ""))
-                                } else {
-                                    current
+                            if (streamBuffer.isNotEmpty()) {
+                                streamBuffer.clear()
+                                _states.update { current ->
+                                    val prev = current[sessionId]
+                                    if (prev?.turnId == turnId && prev.streamingText.isNotEmpty()) {
+                                        current + (sessionId to prev.copy(streamingText = ""))
+                                    } else {
+                                        current
+                                    }
                                 }
                             }
                         },
@@ -199,21 +214,27 @@ class TeacherRunner(
             clientFor(provider.copy(model = bgModel), apiKey)
         }
         val labels = sessions.sessions.value.associate { it.id to it.goal }
-        val compactor = ContextCompactor(backgroundClient, clock)
         val beforeCompact = session
-        session = compactor.compactIfNeeded(session, provider.provider, provider.model)
-        if (session != beforeCompact) {
-            sessions.save(session)
-            session = sessions.get(sessionId) ?: session
+        val compactedSession = runCatching {
+            withBackgroundFallback(teacherClient, backgroundClient) { bg ->
+                ContextCompactor(bg, clock).compactIfNeeded(session, provider.provider, provider.model)
+            }
+        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+        if (compactedSession != null) {
+            session = compactedSession
+            if (session != beforeCompact) {
+                sessions.save(session)
+                session = sessions.get(sessionId) ?: session
+            }
         }
 
         val turn = runTeacher(
             session = session,
             client = teacherClient,
+            backgroundClient = backgroundClient,
             labels = labels,
             maxProbes = provider.probeLimit,
             overflowRetry = true,
-            compactor = compactor,
             provider = provider,
             onStreamDelta = onStreamDelta,
             onStreamReset = onStreamReset,
@@ -224,39 +245,49 @@ class TeacherRunner(
         var addedIds = emptyList<String>()
         if (turn.session.needsExtraction()) {
             val beforeIds = turn.graph.propositions.mapTo(HashSet()) { it.id }
-            val extraction = GraphExtractor(backgroundClient, clock).extract(turn.session, turn.graph)
-            val extracted = extraction.graph
-            if (extracted != turn.graph) {
-                addedIds = extracted.propositions.map { it.id }.filter { it !in beforeIds }
-                graph.save(extracted)
-            }
-            // Re-read: the learner may have saved an answer or acknowledged a debrief while extraction ran.
-            sessions.get(sessionId)?.let { latest ->
-                val withGraph = latest.copy(
-                    graphedThrough = turn.session.messages.size,
-                    usage = latest.usage + extraction.usage,
-                )
-                val updated = if (closedRun != null && addedIds.isNotEmpty()) {
-                    withGraph.copy(
-                        stepRuns = withGraph.stepRuns.map {
-                            if (it.stepId == closedRun.stepId && it.attempt == closedRun.attempt) {
-                                it.copy(addedPropositionIds = (it.addedPropositionIds + addedIds).distinct())
-                            } else {
-                                it
-                            }
-                        },
-                    )
-                } else {
-                    withGraph
+            val extraction = runCatching {
+                withBackgroundFallback(teacherClient, backgroundClient) { bg ->
+                    GraphExtractor(bg, clock).extract(turn.session, turn.graph)
                 }
-                sessions.save(updated)
+            }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+            if (extraction != null) {
+                val extracted = extraction.graph
+                if (extracted != turn.graph) {
+                    addedIds = extracted.propositions.map { it.id }.filter { it !in beforeIds }
+                    graph.save(extracted)
+                }
+                // Re-read: the learner may have saved an answer or acknowledged a debrief while extraction ran.
+                sessions.get(sessionId)?.let { latest ->
+                    val withGraph = latest.copy(
+                        graphedThrough = turn.session.messages.size,
+                        usage = latest.usage + extraction.usage,
+                    )
+                    val updated = if (closedRun != null && addedIds.isNotEmpty()) {
+                        withGraph.copy(
+                            stepRuns = withGraph.stepRuns.map {
+                                if (it.stepId == closedRun.stepId && it.attempt == closedRun.attempt) {
+                                    it.copy(addedPropositionIds = (it.addedPropositionIds + addedIds).distinct())
+                                } else {
+                                    it
+                                }
+                            },
+                        )
+                    } else {
+                        withGraph
+                    }
+                    sessions.save(updated)
+                }
             }
         }
 
         var debriefError: String? = null
         if (closedRun != null) {
             val stats = stepStats(turn.session.gradedAnswersInRun(closedRun, json))
-            val debriefResult = runCatching { StepDebriefer(backgroundClient).debrief(turn.session, closedRun, stats) }
+            val debriefResult = runCatching {
+                withBackgroundFallback(teacherClient, backgroundClient) { bg ->
+                    StepDebriefer(bg).debrief(turn.session, closedRun, stats)
+                }
+            }
             debriefResult.fold(
                 onSuccess = { res ->
                     sessions.get(sessionId)?.let { latest ->
@@ -281,13 +312,26 @@ class TeacherRunner(
         return RunState(debriefing = false, debriefError = debriefError)
     }
 
+    private suspend fun <T> withBackgroundFallback(
+        teacherClient: ModelClient,
+        backgroundClient: ModelClient,
+        block: suspend (ModelClient) -> T,
+    ): T = try {
+        block(backgroundClient)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (backgroundClient === teacherClient) throw e
+        block(teacherClient)
+    }
+
     private suspend fun runTeacher(
         session: Session,
         client: ModelClient,
+        backgroundClient: ModelClient,
         labels: Map<String, String>,
         maxProbes: Int?,
         overflowRetry: Boolean,
-        compactor: ContextCompactor,
         provider: ProviderSettings,
         onStreamDelta: (String) -> Unit,
         onStreamReset: () -> Unit,
@@ -309,12 +353,14 @@ class TeacherRunner(
         } catch (e: Exception) {
             if (!overflowRetry || !ContextCompactor.isContextOverflow(e)) throw e
             val latestBeforeCompact = sessions.get(session.id) ?: session
-            val compacted = compactor.compactIfNeeded(
-                latestBeforeCompact,
-                provider.provider,
-                provider.model,
-                force = true,
-            )
+            val compacted = withBackgroundFallback(client, backgroundClient) { bg ->
+                ContextCompactor(bg, clock).compactIfNeeded(
+                    latestBeforeCompact,
+                    provider.provider,
+                    provider.model,
+                    force = true,
+                )
+            }
             if (compacted.contextFrom == latestBeforeCompact.contextFrom &&
                 compacted.contextSummary == latestBeforeCompact.contextSummary
             ) {
@@ -325,10 +371,10 @@ class TeacherRunner(
             runTeacher(
                 session = compacted,
                 client = client,
+                backgroundClient = backgroundClient,
                 labels = labels,
                 maxProbes = maxProbes,
                 overflowRetry = false,
-                compactor = compactor,
                 provider = provider,
                 onStreamDelta = onStreamDelta,
                 onStreamReset = onStreamReset,

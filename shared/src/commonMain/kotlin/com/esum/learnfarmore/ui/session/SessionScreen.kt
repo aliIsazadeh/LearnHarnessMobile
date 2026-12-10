@@ -52,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -690,8 +691,20 @@ internal fun TranscriptList(
     val listState = rememberLazyListState()
     val hasStreaming = running && streamingText.isNotBlank()
     val totalCount = items.size + if (hasStreaming) 1 else 0
-    LaunchedEffect(items.size, hasStreaming, streamingText.length) {
-        if (totalCount > 0) listState.animateScrollToItem(totalCount - 1)
+    val isNearBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount == 0 || lastVisible >= info.totalItemsCount - 2
+        }
+    }
+    LaunchedEffect(items.size, hasStreaming) {
+        if (totalCount > 0 && isNearBottom) listState.animateScrollToItem(totalCount - 1)
+    }
+    LaunchedEffect(streamingText.length) {
+        if (hasStreaming && totalCount > 0 && isNearBottom) {
+            listState.scrollToItem(totalCount - 1, Int.MAX_VALUE)
+        }
     }
     LazyColumn(
         modifier = modifier

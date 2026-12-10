@@ -206,4 +206,54 @@ class PracticeAgentTest {
 
         assertEquals(start.graph, result.graph)
     }
+
+    @Test
+    fun duplicateRecordPracticeResultWithoutNewAnswerDoesNotDoubleSchedule() = runTest {
+        val start = withPracticeAnswer(practiceState(), Confidence.CONFIDENT)
+        val id = start.session.practiceTargets.single()
+        val client = ScriptedClient(
+            ModelReply(
+                "",
+                listOf(
+                    call("r1", TeacherTools.RECORD_PRACTICE_RESULT) { put("proposition_id", id); put("outcome", "passed") },
+                    call("r2", TeacherTools.RECORD_PRACTICE_RESULT) { put("proposition_id", id); put("outcome", "passed") },
+                ),
+            ),
+            ModelReply(
+                "",
+                listOf(call("r3", TeacherTools.RECORD_PRACTICE_RESULT) { put("proposition_id", id); put("outcome", "passed") }),
+            ),
+            ModelReply("Done.", emptyList()),
+        )
+
+        val result = agent(client).run(start) {}
+
+        val review = result.graph.byId(id)!!.review
+        assertEquals(1, review.reviewCount)
+        assertEquals(1.0, review.intervalDays)
+    }
+
+    @Test
+    fun scoringTwoPropositionsInOneTurnDoesNotMisattributeGuessConfidence() = runTest {
+        val (g1, p1) = KnowledgeGraph().add("Fact one", emptyList(), "learn-1", 10L)
+        val (g2, p2) = g1.add("Fact two", emptyList(), "learn-1", 20L)
+        val baseSession = newPracticeSession("p-multi", listOf(p1.id, p2.id), g2, 100L)
+        val withGuessAnswer = withPracticeAnswer(TeachingState(baseSession, g2), Confidence.GUESS)
+
+        val client = ScriptedClient(
+            ModelReply(
+                "",
+                listOf(
+                    call("r1", TeacherTools.RECORD_PRACTICE_RESULT) { put("proposition_id", p1.id); put("outcome", "passed") },
+                    call("r2", TeacherTools.RECORD_PRACTICE_RESULT) { put("proposition_id", p2.id); put("outcome", "passed") },
+                ),
+            ),
+            ModelReply("Both reviewed.", emptyList()),
+        )
+
+        val result = agent(client).run(withGuessAnswer) {}
+
+        assertEquals(ReviewScheduler.DEFAULT_EASE_FACTOR + 0.1, result.graph.byId(p1.id)!!.review.easeFactor, 1e-6)
+        assertEquals(ReviewScheduler.DEFAULT_EASE_FACTOR + 0.1, result.graph.byId(p2.id)!!.review.easeFactor, 1e-6)
+    }
 }

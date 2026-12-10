@@ -33,17 +33,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.esum.learnfarmore.agent.Question
 import com.esum.learnfarmore.domain.Confidence
+import com.esum.learnfarmore.ui.components.RichText
 import com.esum.learnfarmore.ui.session.TranscriptItem
 
 @Composable
@@ -71,10 +71,23 @@ fun SessionCardList(
     val listState = rememberLazyListState()
     val hasFooter = running || error != null
     val totalCount = items.size + if (hasFooter) 1 else 0
+    val isNearBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount == 0 || lastVisible >= info.totalItemsCount - 2
+        }
+    }
 
-    LaunchedEffect(items.size, running, error, streamingText.length) {
-        if (totalCount > 0) {
+    LaunchedEffect(items.size, running, error) {
+        if (totalCount > 0 && isNearBottom) {
             listState.animateScrollToItem(totalCount - 1)
+        }
+    }
+
+    LaunchedEffect(streamingText.length) {
+        if (running && streamingText.isNotBlank() && totalCount > 0 && isNearBottom) {
+            listState.scrollToItem(totalCount - 1, Int.MAX_VALUE)
         }
     }
 
@@ -155,19 +168,24 @@ fun StreamingTeacherBlock(
         ),
         label = "StreamingCursorAlpha",
     )
-    Text(
-        text = buildAnnotatedString {
-            append(text)
-            withStyle(SpanStyle(color = colors.primary.copy(alpha = cursorAlpha))) {
-                append(" ▍")
-            }
-        },
-        style = MaterialTheme.typography.bodyLarge,
-        color = colors.onBackground,
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp, vertical = 2.dp),
-    )
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        RichText(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.onBackground,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = "▍",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.primary.copy(alpha = cursorAlpha),
+        )
+    }
 }
 
 @Composable

@@ -13,6 +13,7 @@ import com.esum.learnfarmore.agent.friendlyError
 import com.esum.learnfarmore.agent.newPracticeSession
 import com.esum.learnfarmore.agent.openStepRun
 import com.esum.learnfarmore.agent.pendingQuestion
+import com.esum.learnfarmore.agent.plus
 import com.esum.learnfarmore.agent.practiceTargets
 import com.esum.learnfarmore.agent.shakyPropositionIds
 import com.esum.learnfarmore.agent.status
@@ -242,19 +243,35 @@ class SessionViewModel(
                     }
                     return@launch
                 }
-                val answer = TangentResponder(tangentClientFor(provider, apiKey)).ask(
-                    stepTitle = stepTitle,
-                    goal = session.goal,
-                    history = priorHistory,
-                    question = question,
-                )
+                val bgModel = provider.backgroundModel()
+                val tangentReply = try {
+                    TangentResponder(tangentClientFor(provider.copy(model = bgModel), apiKey)).askWithUsage(
+                        stepTitle = stepTitle,
+                        goal = session.goal,
+                        history = priorHistory,
+                        question = question,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (bgModel == provider.model) throw e
+                    TangentResponder(tangentClientFor(provider, apiKey)).askWithUsage(
+                        stepTitle = stepTitle,
+                        goal = session.goal,
+                        history = priorHistory,
+                        question = question,
+                    )
+                }
+                container.sessions.get(sessionId)?.let { latest ->
+                    container.sessions.save(latest.copy(usage = latest.usage + tangentReply.usage))
+                }
                 draftState.update { current ->
                     if (!current.tangent.open) {
                         current
                     } else {
                         current.copy(
                             tangent = current.tangent.copy(
-                                messages = current.tangent.messages + TangentMessage(isLearner = false, text = answer),
+                                messages = current.tangent.messages + TangentMessage(isLearner = false, text = tangentReply.text),
                                 loading = false,
                                 error = null,
                                 missingKey = false,

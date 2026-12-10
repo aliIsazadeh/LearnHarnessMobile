@@ -14,7 +14,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
-import io.ktor.utils.io.readUTF8Line
+import io.ktor.utils.io.readLine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -73,8 +73,11 @@ class AnthropicClient(
         val parser = AnthropicSseParser(json, onTextDelta)
         val channel = response.bodyAsChannel()
         while (true) {
-            val line = channel.readUTF8Line() ?: break
+            val line = channel.readLine() ?: break
             parser.feedLine(line)
+        }
+        if (!parser.completed) {
+            throw ModelException("The response stream ended unexpectedly before completion.")
         }
         parser.build()
     }

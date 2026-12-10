@@ -278,4 +278,42 @@ class ProviderSettingsTest {
         assertEquals("", decoded.fastModel)
         assertEquals("claude-sonnet-4-5", decoded.backgroundModel())
     }
+
+    @Test
+    fun switchingProviderWithoutApiKeyUpdatesMatchedTokenModelAndFastModel() = runTest {
+        val (_, repo) = newRepo()
+        val claude = repo.addToken(
+            provider = ProviderKind.ANTHROPIC,
+            apiKey = "sk-ant-1",
+            model = "claude-sonnet-4-5",
+            fastModel = "claude-haiku-4-5",
+        )
+        val openAi = repo.addToken(
+            provider = ProviderKind.OPENAI_COMPATIBLE,
+            apiKey = "sk-or-1",
+            model = "gpt-4o",
+            fastModel = "gpt-4o-mini",
+        )
+
+        // Active token is OpenAI; save settings switched to Anthropic with updated model and fastModel.
+        repo.save(
+            repo.settings.value.copy(
+                provider = ProviderKind.ANTHROPIC,
+                model = "claude-opus-4-5",
+                fastModel = "claude-haiku-next",
+            ),
+            apiKey = null,
+        )
+
+        assertEquals(claude.id, repo.settings.value.activeTokenId)
+        val updatedClaude = repo.settings.value.savedTokens.first { it.id == claude.id }
+        assertEquals("claude-opus-4-5", updatedClaude.model)
+        assertEquals("claude-haiku-next", updatedClaude.fastModel)
+
+        // Switching away and back preserves the edited model and fastModel.
+        repo.selectToken(openAi.id)
+        repo.selectToken(claude.id)
+        assertEquals("claude-opus-4-5", repo.settings.value.model)
+        assertEquals("claude-haiku-next", repo.settings.value.fastModel)
+    }
 }

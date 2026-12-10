@@ -47,6 +47,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +70,7 @@ import com.esum.learnfarmore.ui.components.LearnHarnessLogoMark
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.SessionKind
 import com.esum.learnfarmore.domain.StepStatus
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import kotlin.uuid.Uuid
@@ -98,9 +100,19 @@ fun HomeScreen(
     var showNewSession by rememberSaveable { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Session?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
+    var startingPractice by remember { mutableStateOf(false) }
     val visible = remember(sessions, query) { sessions.filter { matchesSessionQuery(it, query) } }
     val progress = remember(sessions, graph) { homeProgress(sessions, graph.propositions.size) }
-    val now = container.clock()
+    var now by remember { mutableStateOf(container.clock()) }
+    LaunchedEffect(sessions, graph) {
+        now = container.clock()
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            now = container.clock()
+        }
+    }
     val dueCount = remember(graph, now) { dueReviewCount(graph, now) }
 
     Scaffold(
@@ -124,18 +136,25 @@ fun HomeScreen(
                 actions = {
                     if (canPractice) {
                         TextButton(
+                            enabled = !startingPractice,
                             onClick = {
+                                if (startingPractice) return@TextButton
+                                startingPractice = true
                                 scope.launch {
-                                    val targets = graph.practiceTargets()
-                                    if (targets.isEmpty()) return@launch
-                                    val session = newPracticeSession(
-                                        id = Uuid.random().toString(),
-                                        targetIds = targets,
-                                        graph = graph,
-                                        now = container.clock(),
-                                    )
-                                    container.sessions.save(session)
-                                    onOpenSession(session.id)
+                                    try {
+                                        val targets = graph.practiceTargets()
+                                        if (targets.isEmpty()) return@launch
+                                        val session = newPracticeSession(
+                                            id = Uuid.random().toString(),
+                                            targetIds = targets,
+                                            graph = graph,
+                                            now = container.clock(),
+                                        )
+                                        container.sessions.save(session)
+                                        onOpenSession(session.id)
+                                    } finally {
+                                        startingPractice = false
+                                    }
                                 }
                             },
                         ) { Text("Practice") }
@@ -172,16 +191,22 @@ fun HomeScreen(
                     DueForReviewCard(
                         dueCount = dueCount,
                         onReviewNow = {
+                            if (startingPractice) return@DueForReviewCard
+                            startingPractice = true
                             scope.launch {
-                                val currentGraph = container.graph.graph.value
-                                val clickNow = container.clock()
-                                val session = newDueReviewSession(
-                                    id = Uuid.random().toString(),
-                                    graph = currentGraph,
-                                    now = clickNow,
-                                ) ?: return@launch
-                                container.sessions.save(session)
-                                onOpenSession(session.id)
+                                try {
+                                    val currentGraph = container.graph.graph.value
+                                    val clickNow = container.clock()
+                                    val session = newDueReviewSession(
+                                        id = Uuid.random().toString(),
+                                        graph = currentGraph,
+                                        now = clickNow,
+                                    ) ?: return@launch
+                                    container.sessions.save(session)
+                                    onOpenSession(session.id)
+                                } finally {
+                                    startingPractice = false
+                                }
                             }
                         },
                     )
