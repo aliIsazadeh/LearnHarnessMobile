@@ -1,16 +1,20 @@
 package com.esum.learnfarmore.agent
 
+import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.KnowledgeGraph
+import com.esum.learnfarmore.domain.LearnerAnswer
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.PracticeOutcome
 import com.esum.learnfarmore.domain.PracticeResult
+import com.esum.learnfarmore.domain.ReviewScheduler
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.SessionPhase
 import com.esum.learnfarmore.domain.StepCloseReason
 import com.esum.learnfarmore.domain.StepRun
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
+import kotlinx.serialization.json.Json
 
 data class TeachingState(
     val session: Session,
@@ -30,28 +34,41 @@ class TeachingAgent(
     private val maxModelCalls: Int = 8,
     private val maxProbes: Int? = null,
     private val maxStepQuestions: Int = DEFAULT_MAX_STEP_QUESTIONS,
+    private val json: Json = Json { ignoreUnknownKeys = true },
 ) {
 
-    suspend fun run(initial: TeachingState, onUpdate: suspend (TeachingState) -> Unit): TeachingState {
+    suspend fun run(
+        initial: TeachingState,
+        onStreamDelta: (String) -> Unit = {},
+        onStreamReset: () -> Unit = {},
+        onUpdate: suspend (TeachingState) -> Unit,
+    ): TeachingState {
         var state = initial
         repeat(maxModelCalls) {
             if (state.session.status() != SessionStatus.NeedsTeacher) return state
             if (!state.session.isPractice() && state.session.lessonStage().stopsTeacher()) return state
-            val reply = client.complete(
-                prompt = TeachingPrompt.parts(state.session, state.graph),
-                messages = state.session.modelMessages(),
-                tools = TeachingPrompt.toolsFor(state.session),
-            )
+            onStreamReset()
+            val reply = try {
+                client.completeStream(
+                    prompt = TeachingPrompt.parts(state.session, state.graph),
+                    messages = state.session.modelMessages(),
+                    tools = TeachingPrompt.toolsFor(state.session),
+                    onTextDelta = onStreamDelta,
+                )
+            } finally {
+                onStreamReset()
+            }
             if (reply.text.isBlank() && reply.toolCalls.isEmpty()) {
                 throw ModelException("The model returned an empty reply.")
             }
             state = apply(state, reply).let { next ->
-                val input = reply.usage?.input
-                if (input != null && input > 0) {
-                    next.copy(session = next.session.copy(lastInputTokens = input))
-                } else {
-                    next
-                }
+                val totalInput = reply.usage?.totalInput
+                next.copy(
+                    session = next.session.copy(
+                        lastInputTokens = if (totalInput != null && totalInput > 0) totalInput else next.session.lastInputTokens,
+                        usage = next.session.usage + reply.usage,
+                    ),
+                )
             }
             onUpdate(state)
         }
@@ -69,6 +86,7 @@ class TeachingAgent(
         var stepQuestions = if (openRun != null) state.session.questionsInRun(openRun) else 0
         var probeSummary: String? = null
         var practiceResults = state.session.practiceResults
+        var graph = state.graph
         var questionPending = false
         var probes = state.session.messages.filterIsInstance<LhMessage.Assistant>()
             .flatMap { it.toolCalls }.count { it.toQuestion()?.purpose == QuestionPurpose.PROBE }
@@ -79,6 +97,8 @@ class TeachingAgent(
             .flatMap { it.toolCalls }
             .mapNotNull { it.toQuestion() }
             .count { it.purpose == QuestionPurpose.PRACTICE && it.callId in answeredIds }
+        val practiceScoreCallsInTurn = reply.toolCalls.count { it.name == TeacherTools.RECORD_PRACTICE_RESULT }
+        val scoredPropsInTurn = mutableSetOf<String>()
 
         reply.toolCalls.forEach { call ->
             val question = call.toQuestion()
@@ -163,20 +183,37 @@ class TeachingAgent(
                 }
                 TeacherTools.RECORD_PRACTICE_RESULT -> when {
                     !practice -> Outcome.error("record_practice_result is only for practice sessions.")
-                    else -> recordPractice(call, state.session, state.graph).also { recorded ->
+                    else -> recordPractice(call, state.session, graph).also { recorded ->
                         if (!recorded.isError) {
                             val id = call.arguments.string("proposition_id")!!.trim()
                             val passed = call.arguments.string("outcome").equals("passed", ignoreCase = true)
+                            val outcomeEnum = if (passed) PracticeOutcome.PASSED else PracticeOutcome.FAILED
                             practiceResults = practiceResults.filterNot { it.propositionId == id } +
-                                PracticeResult(id, if (passed) PracticeOutcome.PASSED else PracticeOutcome.FAILED)
+                                PracticeResult(id, outcomeEnum)
+                            if (scoredPropsInTurn.add(id) && shouldUpdateReview(state.session.messages, id)) {
+                                graph.byId(id)?.let { proposition ->
+                                    val confidence = if (practiceScoreCallsInTurn == 1) {
+                                        latestPracticeAnswerConfidence(state.session.messages)
+                                    } else {
+                                        null
+                                    }
+                                    val updatedReview = ReviewScheduler.nextReviewState(
+                                        current = proposition.review,
+                                        outcome = outcomeEnum,
+                                        confidence = confidence,
+                                        now = clock(),
+                                    )
+                                    graph = graph.withUpdatedReview(id, updatedReview)
+                                }
+                            }
                         }
                     }
                 }
                 TeacherTools.LIST_SESSIONS, TeacherTools.LIST_PROPOSITIONS -> when {
                     teaching && !practice -> Outcome.error("Graph lookup tools are not available while teaching.")
                     call.name == TeacherTools.LIST_SESSIONS ->
-                        Outcome(GraphLookup.listSessions(state.graph, state.sessionLabels))
-                    else -> Outcome(GraphLookup.listPropositions(state.graph, call.arguments.string("session_id").orEmpty()))
+                        Outcome(GraphLookup.listSessions(graph, state.sessionLabels))
+                    else -> Outcome(GraphLookup.listPropositions(graph, call.arguments.string("session_id").orEmpty()))
                 }
                 TeacherTools.ASK_QUESTION -> Outcome.error("A question needs a non-empty prompt.")
                 else -> Outcome.error("Unknown tool: ${call.name}")
@@ -202,11 +239,56 @@ class TeachingAgent(
                 reason = closeReason ?: StepCloseReason.TEACHER_DONE,
             )
         }
-        return TeachingState(session, state.graph, state.sessionLabels)
+        return TeachingState(session, graph, state.sessionLabels)
     }
 
     companion object {
         const val DEFAULT_MAX_STEP_QUESTIONS = 6
+    }
+
+    private fun shouldUpdateReview(messages: List<LhMessage>, propositionId: String): Boolean {
+        val practiceQuestionIds = messages.asSequence()
+            .filterIsInstance<LhMessage.Assistant>()
+            .flatMap { it.toolCalls.asSequence() }
+            .filter { it.toQuestion()?.purpose == QuestionPurpose.PRACTICE }
+            .mapTo(HashSet()) { it.id }
+        val succeededCallIds = messages.asSequence()
+            .filterIsInstance<LhMessage.ToolResult>()
+            .filter { !it.isError }
+            .mapTo(HashSet()) { it.callId }
+        for (index in messages.lastIndex downTo 0) {
+            when (val message = messages[index]) {
+                is LhMessage.ToolResult -> {
+                    if (!message.isError && message.callId in practiceQuestionIds) return true
+                }
+                is LhMessage.Assistant -> {
+                    val scoredHere = message.toolCalls.any {
+                        it.name == TeacherTools.RECORD_PRACTICE_RESULT &&
+                            it.id in succeededCallIds &&
+                            it.arguments.string("proposition_id")?.trim() == propositionId
+                    }
+                    if (scoredHere) return false
+                }
+                is LhMessage.User -> Unit
+            }
+        }
+        return true
+    }
+
+    private fun latestPracticeAnswerConfidence(messages: List<LhMessage>): Confidence? {
+        val practiceQuestionIds = messages.asSequence()
+            .filterIsInstance<LhMessage.Assistant>()
+            .flatMap { it.toolCalls.asSequence() }
+            .filter { it.toQuestion()?.purpose == QuestionPurpose.PRACTICE }
+            .mapTo(HashSet()) { it.id }
+        if (practiceQuestionIds.isEmpty()) return null
+        for (index in messages.lastIndex downTo 0) {
+            val result = messages[index] as? LhMessage.ToolResult ?: continue
+            if (result.isError || result.callId !in practiceQuestionIds) continue
+            val parsed = runCatching { json.decodeFromString(LearnerAnswer.serializer(), result.content) }.getOrNull()
+            if (parsed != null) return parsed.confidence
+        }
+        return null
     }
 
     private fun recordPractice(call: ToolCall, session: Session, graph: KnowledgeGraph): Outcome {

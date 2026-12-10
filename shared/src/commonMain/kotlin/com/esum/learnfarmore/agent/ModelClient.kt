@@ -1,6 +1,7 @@
 package com.esum.learnfarmore.agent
 
 import com.esum.learnfarmore.domain.LhMessage
+import com.esum.learnfarmore.domain.SessionUsage
 import com.esum.learnfarmore.domain.ToolCall
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.Serializable
@@ -14,11 +15,37 @@ data class PromptParts(val stable: String, val dynamic: String = "") {
     fun combined(): String = listOf(stable, dynamic).filter { it.isNotBlank() }.joinToString("\n\n")
 }
 
+/**
+ * Per-request token accounting normalized across providers:
+ * - [input]: uncached input tokens (for OpenAI-compatible responses, `prompt_tokens - cached_tokens`).
+ * - [output]: output / completion tokens.
+ * - [cacheRead]: input tokens served from prompt cache.
+ * - [cacheWrite]: input tokens written to prompt cache (Anthropic; null on OpenAI-compatible).
+ */
 data class TokenUsage(
     val input: Int? = null,
     val output: Int? = null,
     val cacheRead: Int? = null,
     val cacheWrite: Int? = null,
+) {
+    /** Total input tokens sent into the context window (uncached + cache read + cache write). */
+    val totalInput: Int?
+        get() = if (input == null && cacheRead == null && cacheWrite == null) {
+            null
+        } else {
+            (input ?: 0).coerceAtLeast(0) +
+                (cacheRead ?: 0).coerceAtLeast(0) +
+                (cacheWrite ?: 0).coerceAtLeast(0)
+        }
+}
+
+/** Increments request count by 1 and adds any non-null provider-reported token counts. */
+operator fun SessionUsage.plus(usage: TokenUsage?): SessionUsage = SessionUsage(
+    inputTokens = inputTokens + (usage?.input ?: 0).coerceAtLeast(0).toLong(),
+    outputTokens = outputTokens + (usage?.output ?: 0).coerceAtLeast(0).toLong(),
+    cacheReadTokens = cacheReadTokens + (usage?.cacheRead ?: 0).coerceAtLeast(0).toLong(),
+    cacheWriteTokens = cacheWriteTokens + (usage?.cacheWrite ?: 0).coerceAtLeast(0).toLong(),
+    requests = requests + 1,
 )
 
 data class ModelReply(
@@ -52,6 +79,13 @@ fun friendlyError(e: Throwable): FriendlyError {
 
 interface ModelClient {
     suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply
+
+    suspend fun completeStream(
+        prompt: PromptParts,
+        messages: List<LhMessage>,
+        tools: List<ToolSpec>,
+        onTextDelta: (String) -> Unit,
+    ): ModelReply = complete(prompt, messages, tools)
 }
 
 /** Providers reject assistant turns with no content; older sessions may still contain them. */

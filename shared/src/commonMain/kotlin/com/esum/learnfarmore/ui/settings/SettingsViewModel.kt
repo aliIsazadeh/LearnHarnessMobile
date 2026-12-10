@@ -12,11 +12,16 @@ import com.esum.learnfarmore.data.SavedToken
 import com.esum.learnfarmore.data.SessionDisplayMode
 import com.esum.learnfarmore.data.ThemeMode
 import com.esum.learnfarmore.data.ThemeStyle
+import com.esum.learnfarmore.domain.SessionUsage
 import com.esum.learnfarmore.sync.SyncException
+import com.esum.learnfarmore.ui.session.sumUsage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -25,6 +30,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     data class UiState(
         val provider: ProviderKind,
         val model: String,
+        val fastModel: String = "",
         val baseUrl: String,
         val apiKey: String = "",
         val tokenLabel: String = "",
@@ -47,6 +53,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             UiState(
                 provider = it.provider,
                 model = it.model,
+                fastModel = it.fastModel,
                 baseUrl = it.baseUrl,
                 savedTokens = it.savedTokens,
                 activeTokenId = it.activeTokenId,
@@ -77,6 +84,27 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     private val _sync = MutableStateFlow(SyncUiState())
     val sync: StateFlow<SyncUiState> = _sync.asStateFlow()
 
+    data class UsageOverview(
+        val usage: SessionUsage = SessionUsage(),
+        val sessionCount: Int = 0,
+    )
+
+    val usageOverview: StateFlow<UsageOverview> = container.sessions.sessions
+        .map { list ->
+            UsageOverview(
+                usage = sumUsage(list.map { it.usage }),
+                sessionCount = list.count { it.usage.requests > 0 },
+            )
+        }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            UsageOverview(
+                usage = sumUsage(container.sessions.sessions.value.map { it.usage }),
+                sessionCount = container.sessions.sessions.value.count { it.usage.requests > 0 },
+            ),
+        )
+
     init {
         refreshStoredKey()
         refreshSync()
@@ -89,6 +117,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             current.copy(
                 provider = provider,
                 model = if (keepModel) current.model else provider.defaultModel,
+                fastModel = if (changed) "" else current.fastModel,
                 baseUrl = if (changed) "" else current.baseUrl,
                 tokenLabel = if (changed) "" else current.tokenLabel,
                 apiKey = "",
@@ -98,6 +127,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun setModel(value: String) = _state.update { it.copy(model = value) }
+
+    fun setFastModel(value: String) = _state.update { it.copy(fastModel = value) }
 
     fun setBaseUrl(value: String) = _state.update { it.copy(baseUrl = value) }
 
@@ -145,6 +176,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                 probeLimit = current.probeLimit.toIntOrNull()?.takeIf { it > 0 },
                 defaultSessionMode = current.defaultSessionMode,
                 activate = true,
+                fastModel = current.fastModel,
             )
             syncPersisted(clearDraft = true, statusMessage = "Token added")
             refreshStoredKey()
@@ -182,6 +214,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                     normalAccentColor = current.normalAccentColor,
                     fontSize = current.fontSize,
                     language = current.language,
+                    fastModel = current.fastModel.trim(),
                 ),
                 apiKey = current.apiKey.ifBlank { null },
                 tokenLabel = current.tokenLabel,
@@ -210,6 +243,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             current.copy(
                 provider = persisted.provider,
                 model = persisted.model,
+                fastModel = persisted.fastModel,
                 baseUrl = persisted.baseUrl,
                 apiKey = if (clearDraft) "" else current.apiKey,
                 tokenLabel = if (clearDraft) "" else current.tokenLabel,

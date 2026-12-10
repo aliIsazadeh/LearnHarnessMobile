@@ -52,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,9 +61,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,7 +88,10 @@ import com.esum.learnfarmore.domain.Confidence
 import com.esum.learnfarmore.domain.PlanStep
 import com.esum.learnfarmore.domain.StepRun
 import com.esum.learnfarmore.domain.StepStatus
+import com.esum.learnfarmore.ui.components.RichText
+import com.esum.learnfarmore.ui.lesson.AnswerVerdictHapticEffect
 import com.esum.learnfarmore.ui.lesson.DebriefScene
+import com.esum.learnfarmore.ui.lesson.FocusLessonView
 import com.esum.learnfarmore.ui.lesson.LessonScene
 import com.esum.learnfarmore.ui.roadmap.RoadmapScene
 import com.esum.learnfarmore.ui.session.components.AnsweredQuestionCard
@@ -93,6 +99,7 @@ import com.esum.learnfarmore.ui.session.components.ErrorPanel
 import com.esum.learnfarmore.ui.session.components.GraphAddedBanner
 import com.esum.learnfarmore.ui.session.components.SessionCardList
 import com.esum.learnfarmore.ui.session.components.SessionModeSwitch
+import com.esum.learnfarmore.ui.session.components.StreamingTeacherBlock
 import com.esum.learnfarmore.ui.session.components.ThinkingCard
 import kotlin.math.roundToInt
 
@@ -201,6 +208,10 @@ fun SessionScreen(
                 onSendComposerMessage = viewModel::sendComposerMessage,
                 onRetry = viewModel::retry,
                 onOpenSettings = onOpenSettings,
+                onOpenTangent = viewModel::openTangent,
+                onDismissTangent = viewModel::dismissTangent,
+                onTangentInputChange = viewModel::setTangentInput,
+                onSendTangentQuestion = viewModel::sendTangentQuestion,
             )
 
             is SessionSceneTarget.Debrief -> DebriefScene(
@@ -287,6 +298,8 @@ private fun ClassicSessionScaffold(
         val summary = remember(session, items) { session.summary(items) }
         val error = state.error
 
+        AnswerVerdictHapticEffect(sessionKey = sessionId, items = items)
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -302,49 +315,82 @@ private fun ClassicSessionScaffold(
                 label = "SessionDisplayModeCrossfade",
             ) { mode ->
                 when (mode) {
+                    SessionDisplayMode.FOCUS -> FocusLessonView(
+                        deckKey = sessionId,
+                        items = items,
+                        status = status,
+                        running = state.running,
+                        streamingText = state.streamingText,
+                        error = error,
+                        missingKey = state.missingKey,
+                        draftQuestionId = state.draftQuestionId,
+                        draftAnswer = state.draftAnswer,
+                        draftThinking = state.draftThinking,
+                        draftConfidence = state.draftConfidence,
+                        expandedAnsweredIds = state.expandedAnsweredIds,
+                        composerText = state.composerText,
+                        continueLabel = if (showRoadmapAction) "Back to roadmap" else "Continue",
+                        onAnswerChange = viewModel::setDraftAnswer,
+                        onThinkingChange = viewModel::setDraftThinking,
+                        onConfidenceSelect = viewModel::setDraftConfidence,
+                        onSubmitAnswer = viewModel::submitDraftAnswer,
+                        onToggleAnsweredExpanded = viewModel::toggleAnsweredExpanded,
+                        onComposerTextChange = viewModel::setComposerText,
+                        onSendComposerMessage = viewModel::sendComposerMessage,
+                        onContinue = if (showRoadmapAction) onBackToRoadmap else viewModel::retry,
+                        onRetry = viewModel::retry,
+                        onOpenSettings = onOpenSettings,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
                     SessionDisplayMode.CHAT -> {
                         Column(modifier = Modifier.fillMaxSize()) {
                             TranscriptList(
                                 items = items,
                                 expandedAnsweredIds = state.expandedAnsweredIds,
                                 onToggleAnsweredExpanded = viewModel::toggleAnsweredExpanded,
+                                running = state.running,
+                                streamingText = state.streamingText,
                                 nestedScrollConnection = headerScrollConnection,
                                 modifier = Modifier.weight(1f),
                             )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                                when {
-                                    state.running -> ThinkingCard()
-                                    error != null -> ErrorPanel(
-                                        message = error,
-                                        missingKey = state.missingKey,
-                                        onRetry = viewModel::retry,
-                                        onOpenSettings = onOpenSettings,
-                                    )
-                                    status is SessionStatus.AwaitingAnswer -> AnswerDock(
-                                        question = status.question,
-                                        draftQuestionId = state.draftQuestionId,
-                                        draftAnswer = state.draftAnswer,
-                                        draftThinking = state.draftThinking,
-                                        draftConfidence = state.draftConfidence,
-                                        onAnswerChange = { value ->
-                                            viewModel.setDraftAnswer(status.question.callId, value)
-                                        },
-                                        onThinkingChange = { value ->
-                                            viewModel.setDraftThinking(status.question.callId, value)
-                                        },
-                                        onConfidenceSelect = { value ->
-                                            viewModel.setDraftConfidence(status.question.callId, value)
-                                        },
-                                        onSubmit = { viewModel.submitDraftAnswer(status.question) },
-                                    )
-                                    status is SessionStatus.AwaitingLearner -> Composer(
-                                        text = state.composerText,
-                                        onTextChange = viewModel::setComposerText,
-                                        onSend = viewModel::sendComposerMessage,
-                                    )
-                                    showRoadmapAction -> BackToRoadmapButton(onClick = onBackToRoadmap)
-                                    else -> ContinueButton(onClick = viewModel::retry)
+                            val showDock = !(state.running && state.streamingText.isNotBlank())
+                            if (showDock) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                                    when {
+                                        state.running -> ThinkingCard()
+                                        error != null -> ErrorPanel(
+                                            message = error,
+                                            missingKey = state.missingKey,
+                                            onRetry = viewModel::retry,
+                                            onOpenSettings = onOpenSettings,
+                                        )
+                                        status is SessionStatus.AwaitingAnswer -> AnswerDock(
+                                            question = status.question,
+                                            draftQuestionId = state.draftQuestionId,
+                                            draftAnswer = state.draftAnswer,
+                                            draftThinking = state.draftThinking,
+                                            draftConfidence = state.draftConfidence,
+                                            onAnswerChange = { value ->
+                                                viewModel.setDraftAnswer(status.question.callId, value)
+                                            },
+                                            onThinkingChange = { value ->
+                                                viewModel.setDraftThinking(status.question.callId, value)
+                                            },
+                                            onConfidenceSelect = { value ->
+                                                viewModel.setDraftConfidence(status.question.callId, value)
+                                            },
+                                            onSubmit = { viewModel.submitDraftAnswer(status.question) },
+                                        )
+                                        status is SessionStatus.AwaitingLearner -> Composer(
+                                            text = state.composerText,
+                                            onTextChange = viewModel::setComposerText,
+                                            onSend = viewModel::sendComposerMessage,
+                                        )
+                                        showRoadmapAction -> BackToRoadmapButton(onClick = onBackToRoadmap)
+                                        else -> ContinueButton(onClick = viewModel::retry)
+                                    }
                                 }
                             }
                         }
@@ -355,6 +401,7 @@ private fun ClassicSessionScaffold(
                             SessionCardList(
                                 items = items,
                                 running = state.running,
+                                streamingText = state.streamingText,
                                 error = error,
                                 missingKey = state.missingKey,
                                 draftQuestionId = state.draftQuestionId,
@@ -652,12 +699,28 @@ internal fun TranscriptList(
     items: List<TranscriptItem>,
     expandedAnsweredIds: Set<String>,
     onToggleAnsweredExpanded: (String) -> Unit,
+    running: Boolean = false,
+    streamingText: String = "",
     nestedScrollConnection: NestedScrollConnection? = null,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(items.size) {
-        if (items.isNotEmpty()) listState.animateScrollToItem(items.lastIndex)
+    val hasStreaming = running && streamingText.isNotBlank()
+    val totalCount = items.size + if (hasStreaming) 1 else 0
+    val isNearBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount == 0 || lastVisible >= info.totalItemsCount - 2
+        }
+    }
+    LaunchedEffect(items.size, hasStreaming) {
+        if (totalCount > 0 && isNearBottom) listState.animateScrollToItem(totalCount - 1)
+    }
+    LaunchedEffect(streamingText.length) {
+        if (hasStreaming && totalCount > 0 && isNearBottom) {
+            listState.scrollToItem(totalCount - 1, Int.MAX_VALUE)
+        }
     }
     LazyColumn(
         modifier = modifier
@@ -670,7 +733,7 @@ internal fun TranscriptList(
         items(items, key = { it.key }) { item ->
             when (item) {
                 is TranscriptItem.Learner -> LearnerBubble(item.text)
-                is TranscriptItem.Teacher -> Text(
+                is TranscriptItem.Teacher -> RichText(
                     text = item.text,
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onBackground,
@@ -689,6 +752,11 @@ internal fun TranscriptList(
                     }
                 }
                 is TranscriptItem.Recorded -> GraphAddedBanner(item.statement)
+            }
+        }
+        if (hasStreaming) {
+            item(key = "streaming-teacher") {
+                StreamingTeacherBlock(streamingText)
             }
         }
     }
@@ -731,7 +799,7 @@ private fun PendingChatQuestionCard(question: Question) {
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.primary,
             )
-            Text(
+            RichText(
                 text = question.prompt,
                 style = MaterialTheme.typography.titleSmall,
                 color = colors.onSurface,
@@ -754,6 +822,7 @@ internal fun AnswerDock(
     onSubmit: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
     val isCurrent = draftQuestionId == question.callId
     val answer = if (isCurrent) draftAnswer else ""
     val thinking = if (isCurrent) draftThinking else ""
@@ -773,7 +842,10 @@ internal fun AnswerDock(
                 choices.forEach { option ->
                     FilterChip(
                         selected = answer == option,
-                        onClick = { onAnswerChange(option) },
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAnswerChange(option)
+                        },
                         label = { Text(option) },
                     )
                 }
@@ -831,13 +903,19 @@ internal fun AnswerDock(
                     Confidence.entries.forEach { value ->
                         FilterChip(
                             selected = confidence == value,
-                            onClick = { onConfidenceSelect(value) },
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onConfidenceSelect(value)
+                            },
                             label = { Text(confidenceLabel(value)) },
                         )
                     }
                 }
                 Button(
-                    onClick = onSubmit,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onSubmit()
+                    },
                     enabled = hasAnswer && confidence != null,
                     modifier = Modifier
                         .fillMaxWidth()

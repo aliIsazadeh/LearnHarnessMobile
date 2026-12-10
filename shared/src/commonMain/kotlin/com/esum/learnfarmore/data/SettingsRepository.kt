@@ -20,6 +20,7 @@ enum class ProviderKind(val defaultModel: String) {
 
 @Serializable
 enum class SessionDisplayMode {
+    FOCUS,
     CHAT,
     CARDS,
 }
@@ -75,6 +76,7 @@ data class SavedToken(
     val model: String = provider.defaultModel,
     val baseUrl: String = "",
     val keyHint: String = "",
+    val fastModel: String = "",
 )
 
 fun maskApiKey(rawKey: String): String {
@@ -102,11 +104,14 @@ data class ProviderSettings(
     val language: AppLanguage = AppLanguage.ENGLISH,
     val savedTokens: List<SavedToken> = emptyList(),
     val activeTokenId: String? = null,
+    val fastModel: String = "",
 ) {
     /** Only a custom OpenAI-compatible endpoint (for example a local server) may run without a key. */
     fun requiresApiKey(): Boolean = provider != ProviderKind.OPENAI_COMPATIBLE || baseUrl.isBlank()
 
     fun activeToken(): SavedToken? = activeTokenId?.let { id -> savedTokens.firstOrNull { it.id == id } }
+
+    fun backgroundModel(): String = fastModel.trim().ifBlank { model }
 }
 
 class SettingsRepository(
@@ -133,6 +138,7 @@ class SettingsRepository(
                         model = if (kind == loaded.provider) loaded.model else kind.defaultModel,
                         baseUrl = if (kind == loaded.provider) loaded.baseUrl else "",
                         keyHint = maskApiKey(legacySecret),
+                        fastModel = if (kind == loaded.provider) loaded.fastModel else "",
                     )
                 }
                 if (migrated.isNotEmpty()) {
@@ -160,6 +166,7 @@ class SettingsRepository(
                         provider = newActive.provider,
                         model = newActive.model,
                         baseUrl = newActive.baseUrl,
+                        fastModel = newActive.fastModel,
                         savedTokens = validTokens,
                         activeTokenId = newActive.id,
                     )
@@ -187,6 +194,7 @@ class SettingsRepository(
             val current = _settings.value
             val cleanModel = settings.model.trim().ifEmpty { settings.provider.defaultModel }
             val cleanBaseUrl = settings.baseUrl.trim()
+            val cleanFastModel = settings.fastModel.trim()
 
             val updated = when {
                 !apiKey.isNullOrBlank() -> {
@@ -200,11 +208,13 @@ class SettingsRepository(
                         model = cleanModel,
                         baseUrl = cleanBaseUrl,
                         keyHint = maskApiKey(trimmedKey),
+                        fastModel = cleanFastModel,
                     )
                     current.copy(
                         provider = token.provider,
                         model = token.model,
                         baseUrl = token.baseUrl,
+                        fastModel = token.fastModel,
                         probeLimit = settings.probeLimit,
                         defaultSessionMode = settings.defaultSessionMode,
                         themeMode = settings.themeMode,
@@ -222,7 +232,7 @@ class SettingsRepository(
                     if (active != null && active.provider == settings.provider) {
                         val updatedTokens = current.savedTokens.map { token ->
                             if (token.id == active.id) {
-                                token.copy(model = cleanModel, baseUrl = cleanBaseUrl)
+                                token.copy(model = cleanModel, baseUrl = cleanBaseUrl, fastModel = cleanFastModel)
                             } else {
                                 token
                             }
@@ -231,6 +241,7 @@ class SettingsRepository(
                             provider = settings.provider,
                             model = cleanModel,
                             baseUrl = cleanBaseUrl,
+                            fastModel = cleanFastModel,
                             probeLimit = settings.probeLimit,
                             defaultSessionMode = settings.defaultSessionMode,
                             themeMode = settings.themeMode,
@@ -243,10 +254,22 @@ class SettingsRepository(
                         )
                     } else {
                         val matching = current.savedTokens.firstOrNull { it.provider == settings.provider }
+                        val updatedTokens = if (matching != null) {
+                            current.savedTokens.map { token ->
+                                if (token.id == matching.id) {
+                                    token.copy(model = cleanModel, baseUrl = cleanBaseUrl, fastModel = cleanFastModel)
+                                } else {
+                                    token
+                                }
+                            }
+                        } else {
+                            current.savedTokens
+                        }
                         current.copy(
                             provider = settings.provider,
                             model = cleanModel,
                             baseUrl = cleanBaseUrl,
+                            fastModel = cleanFastModel,
                             probeLimit = settings.probeLimit,
                             defaultSessionMode = settings.defaultSessionMode,
                             themeMode = settings.themeMode,
@@ -254,6 +277,7 @@ class SettingsRepository(
                             normalAccentColor = settings.normalAccentColor,
                             fontSize = settings.fontSize,
                             language = settings.language,
+                            savedTokens = updatedTokens,
                             activeTokenId = matching?.id,
                         )
                     }
@@ -275,6 +299,7 @@ class SettingsRepository(
                                 provider = next.provider,
                                 model = next.model,
                                 baseUrl = next.baseUrl,
+                                fastModel = next.fastModel,
                                 probeLimit = settings.probeLimit,
                                 defaultSessionMode = settings.defaultSessionMode,
                                 themeMode = settings.themeMode,
@@ -290,6 +315,7 @@ class SettingsRepository(
                                 provider = settings.provider,
                                 model = cleanModel,
                                 baseUrl = cleanBaseUrl,
+                                fastModel = cleanFastModel,
                                 probeLimit = settings.probeLimit,
                                 defaultSessionMode = settings.defaultSessionMode,
                                 themeMode = settings.themeMode,
@@ -306,6 +332,7 @@ class SettingsRepository(
                             provider = settings.provider,
                             model = cleanModel,
                             baseUrl = cleanBaseUrl,
+                            fastModel = cleanFastModel,
                             probeLimit = settings.probeLimit,
                             defaultSessionMode = settings.defaultSessionMode,
                             themeMode = settings.themeMode,
@@ -351,6 +378,7 @@ class SettingsRepository(
         probeLimit: Int? = _settings.value.probeLimit,
         defaultSessionMode: SessionDisplayMode = _settings.value.defaultSessionMode,
         activate: Boolean = true,
+        fastModel: String = "",
     ): SavedToken {
         val trimmedKey = apiKey.trim()
         require(trimmedKey.isNotBlank()) { "API key must not be blank." }
@@ -366,6 +394,7 @@ class SettingsRepository(
                     model = model.trim().ifEmpty { provider.defaultModel },
                     baseUrl = baseUrl.trim(),
                     keyHint = maskApiKey(trimmedKey),
+                    fastModel = fastModel.trim(),
                 )
                 val updatedTokens = current.savedTokens + token
                 val updated = if (activate) {
@@ -373,6 +402,7 @@ class SettingsRepository(
                         provider = token.provider,
                         model = token.model,
                         baseUrl = token.baseUrl,
+                        fastModel = token.fastModel,
                         probeLimit = probeLimit,
                         defaultSessionMode = defaultSessionMode,
                         savedTokens = updatedTokens,
@@ -400,6 +430,7 @@ class SettingsRepository(
                 provider = token.provider,
                 model = token.model,
                 baseUrl = token.baseUrl,
+                fastModel = token.fastModel,
                 activeTokenId = token.id,
             )
             store.write(FILE, ProviderSettings.serializer(), updated)
@@ -479,6 +510,7 @@ class SettingsRepository(
                 provider = next.provider,
                 model = next.model,
                 baseUrl = next.baseUrl,
+                fastModel = next.fastModel,
                 savedTokens = remaining,
                 activeTokenId = next.id,
             )

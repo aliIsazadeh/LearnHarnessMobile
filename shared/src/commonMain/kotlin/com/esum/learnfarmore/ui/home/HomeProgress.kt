@@ -1,7 +1,9 @@
 package com.esum.learnfarmore.ui.home
 
 import com.esum.learnfarmore.agent.QuestionPurpose
+import com.esum.learnfarmore.agent.newPracticeSession
 import com.esum.learnfarmore.agent.toQuestion
+import com.esum.learnfarmore.domain.KnowledgeGraph
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.Session
 
@@ -41,3 +43,28 @@ internal fun lastActivityLabel(updatedAt: Long, now: Long): String {
 
 internal fun matchesSessionQuery(session: Session, query: String): Boolean =
     query.isBlank() || session.goal.contains(query.trim(), ignoreCase = true)
+
+internal const val DAILY_REVIEW_LIMIT = 5
+
+internal fun dueReviewCount(graph: KnowledgeGraph, now: Long): Int =
+    graph.dueForReview(now = now, limit = graph.propositions.size).size
+
+internal fun dueReviewLabel(dueCount: Int): String =
+    if (dueCount == 1) "1 idea due for review" else "$dueCount ideas due for review"
+
+internal fun dueReviewTargetIds(
+    graph: KnowledgeGraph,
+    now: Long,
+    limit: Int = DAILY_REVIEW_LIMIT,
+): List<String> = graph.dueForReview(now = now, limit = limit).map { it.id }
+
+internal fun newDueReviewSession(
+    id: String,
+    graph: KnowledgeGraph,
+    now: Long,
+    limit: Int = DAILY_REVIEW_LIMIT,
+): Session? {
+    val targets = dueReviewTargetIds(graph, now, limit)
+    if (targets.isEmpty()) return null
+    return newPracticeSession(id = id, targetIds = targets, graph = graph, now = now)
+}

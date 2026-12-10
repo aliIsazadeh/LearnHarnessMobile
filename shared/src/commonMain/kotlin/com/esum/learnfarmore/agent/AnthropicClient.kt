@@ -5,11 +5,16 @@ import com.esum.learnfarmore.domain.ToolCall
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.content.TextContent
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.ktor.utils.io.readLine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -42,6 +47,41 @@ class AnthropicClient(
         return parseResponse(json, body)
     }
 
+    override suspend fun completeStream(
+        prompt: PromptParts,
+        messages: List<LhMessage>,
+        tools: List<ToolSpec>,
+        onTextDelta: (String) -> Unit,
+    ): ModelReply = http.preparePost(endpoint) {
+        header("x-api-key", apiKey)
+        header("anthropic-version", API_VERSION)
+        header(HttpHeaders.Accept, "text/event-stream")
+        setBody(
+            TextContent(
+                buildRequest(model, prompt, messages, tools, stream = true).toString(),
+                ContentType.Application.Json,
+            ),
+        )
+    }.execute { response ->
+        if (!response.status.isSuccess()) {
+            val body = response.bodyAsText()
+            throw ModelException(providerErrorMessage(json, response.status, body), response.status.value)
+        }
+        if (response.contentType()?.match(ContentType.Application.Json) == true) {
+            return@execute parseResponse(json, response.bodyAsText())
+        }
+        val parser = AnthropicSseParser(json, onTextDelta)
+        val channel = response.bodyAsChannel()
+        while (true) {
+            val line = channel.readLine() ?: break
+            parser.feedLine(line)
+        }
+        if (!parser.completed) {
+            throw ModelException("The response stream ended unexpectedly before completion.")
+        }
+        parser.build()
+    }
+
     internal companion object {
         const val DEFAULT_BASE_URL = "https://api.anthropic.com"
         const val API_VERSION = "2023-06-01"
@@ -49,10 +89,17 @@ class AnthropicClient(
 
         private val ephemeralCache = buildJsonObject { put("type", "ephemeral") }
 
-        fun buildRequest(model: String, prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): JsonObject =
+        fun buildRequest(
+            model: String,
+            prompt: PromptParts,
+            messages: List<LhMessage>,
+            tools: List<ToolSpec>,
+            stream: Boolean = false,
+        ): JsonObject =
             buildJsonObject {
                 put("model", model)
                 put("max_tokens", MAX_TOKENS)
+                if (stream) put("stream", true)
                 put("system", systemBlocks(prompt))
                 put("messages", messagesJson(messages))
                 putJsonArray("tools") {
@@ -140,6 +187,7 @@ class AnthropicClient(
                 text,
                 calls,
                 usage = response.usage?.let {
+                    // Anthropic's input_tokens is already uncached input (separate from cache_read / cache_creation).
                     TokenUsage(
                         input = it.inputTokens,
                         output = it.outputTokens,

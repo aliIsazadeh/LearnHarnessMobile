@@ -1,6 +1,7 @@
 package com.esum.learnfarmore.ui.settings
 
 import com.esum.learnfarmore.AppContainer
+import com.esum.learnfarmore.agent.newSession
 import com.esum.learnfarmore.data.AppLanguage
 import com.esum.learnfarmore.data.FontSizePreset
 import com.esum.learnfarmore.data.NormalAccentColor
@@ -10,6 +11,7 @@ import com.esum.learnfarmore.data.SecretStore
 import com.esum.learnfarmore.data.SessionDisplayMode
 import com.esum.learnfarmore.data.ThemeMode
 import com.esum.learnfarmore.data.ThemeStyle
+import com.esum.learnfarmore.domain.SessionUsage
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -88,7 +90,7 @@ class SettingsViewModelTest {
     @Test
     fun setDefaultSessionModeAndSavePersistsChanges() = runTest {
         val vm = SettingsViewModel(container)
-        vm.setDefaultSessionMode(SessionDisplayMode.CHAT)
+        vm.setDefaultSessionMode(SessionDisplayMode.FOCUS)
         vm.setThemeMode(ThemeMode.DARK)
         vm.setFontSize(FontSizePreset.SMALL)
         vm.setLanguage(AppLanguage.PERSIAN)
@@ -96,7 +98,7 @@ class SettingsViewModelTest {
         vm.save()
 
         val savedState = vm.state.first { it.savedCount == 1 && it.hasStoredKey }
-        assertEquals(SessionDisplayMode.CHAT, container.settings.settings.value.defaultSessionMode)
+        assertEquals(SessionDisplayMode.FOCUS, container.settings.settings.value.defaultSessionMode)
         assertEquals(ThemeMode.DARK, container.settings.settings.value.themeMode)
         assertEquals(FontSizePreset.SMALL, container.settings.settings.value.fontSize)
         assertEquals(AppLanguage.PERSIAN, container.settings.settings.value.language)
@@ -221,5 +223,70 @@ class SettingsViewModelTest {
         vm.state.first { it.savedCount == 1 }
         assertEquals(ThemeStyle.DIGITAL_ART, container.settings.settings.value.themeStyle)
         assertEquals(NormalAccentColor.OCEAN_SLATE, container.settings.settings.value.normalAccentColor)
+    }
+
+    @Test
+    fun usageOverviewAggregatesAcrossSessions() = runTest {
+        val vm = SettingsViewModel(container)
+        assertEquals(0, vm.usageOverview.value.sessionCount)
+        assertEquals(SessionUsage(), vm.usageOverview.value.usage)
+
+        container.sessions.save(
+            newSession("s1", "Topic 1", 1L).copy(
+                usage = SessionUsage(inputTokens = 1_000, outputTokens = 200, cacheReadTokens = 3_000, requests = 2),
+            ),
+        )
+        container.sessions.save(
+            newSession("s2", "Topic 2", 2L).copy(
+                usage = SessionUsage(inputTokens = 500, outputTokens = 100, cacheReadTokens = 1_500, cacheWriteTokens = 50, requests = 1),
+            ),
+        )
+        container.sessions.save(newSession("s3", "Unused", 3L))
+
+        val overview = vm.usageOverview.first { it.sessionCount == 2 && it.usage.requests == 3 }
+        assertEquals(
+            SessionUsage(
+                inputTokens = 1_500,
+                outputTokens = 300,
+                cacheReadTokens = 4_500,
+                cacheWriteTokens = 50,
+                requests = 3,
+            ),
+            overview.usage,
+        )
+        assertEquals(0.75f, overview.usage.cacheHitRatio)
+    }
+
+    @Test
+    fun fastModelSavesWithTokensRestoresOnSelectAndClearsOnProviderSwitch() = runTest {
+        val vm = SettingsViewModel(container)
+
+        vm.setFastModel("claude-haiku-4-5")
+        vm.setApiKey("sk-ant-11112222")
+        vm.setTokenLabel("Work Claude")
+        vm.addToken()
+        val afterFirst = vm.state.first { it.savedTokens.size == 1 }
+        assertEquals("claude-haiku-4-5", afterFirst.fastModel)
+        assertEquals("claude-haiku-4-5", container.settings.settings.value.fastModel)
+        val claudeId = afterFirst.activeTokenId!!
+
+        // Switching provider clears fastModel draft so another provider's fast model isn't carried over.
+        vm.setProvider(ProviderKind.OPENAI_COMPATIBLE)
+        assertEquals("", vm.state.value.fastModel)
+
+        vm.setFastModel("gpt-4o-mini")
+        vm.setApiKey("sk-openai-33334444")
+        vm.addToken()
+        val afterSecond = vm.state.first { it.savedTokens.size == 2 }
+        assertEquals("gpt-4o-mini", afterSecond.fastModel)
+
+        vm.selectToken(claudeId)
+        val afterSelect = vm.state.first { it.activeTokenId == claudeId }
+        assertEquals("claude-haiku-4-5", afterSelect.fastModel)
+
+        vm.setFastModel("  claude-haiku-updated  ")
+        vm.save()
+        vm.state.first { it.statusMessage == "Settings saved" }
+        assertEquals("claude-haiku-updated", container.settings.settings.value.fastModel)
     }
 }

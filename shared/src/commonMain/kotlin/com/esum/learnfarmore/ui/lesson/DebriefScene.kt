@@ -37,12 +37,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,6 +57,7 @@ import com.esum.learnfarmore.domain.KnowledgeGraph
 import com.esum.learnfarmore.domain.Session
 import com.esum.learnfarmore.domain.StepCloseReason
 import com.esum.learnfarmore.domain.StepRun
+import com.esum.learnfarmore.ui.components.RichText
 import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
 
@@ -73,6 +77,10 @@ fun DebriefScene(
     onOpenGraph: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(run.runKey) {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
     val stepIndex = session.plan.indexOfFirst { it.id == run.stepId }
     val stepNumber = if (stepIndex >= 0) stepIndex + 1 else null
     val stepTitle = session.plan.firstOrNull { it.id == run.stepId }?.title
@@ -158,7 +166,10 @@ fun DebriefScene(
                     ) {
                         if (needsRetryNudge) {
                             Button(
-                                onClick = onRetryStep,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRetryStep()
+                                },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                                 shape = RoundedCornerShape(50),
                             ) {
@@ -169,7 +180,10 @@ fun DebriefScene(
                             }
                         } else {
                             Button(
-                                onClick = onContinue,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onContinue()
+                                },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                                 shape = RoundedCornerShape(50),
                                 colors = ButtonDefaults.buttonColors(
@@ -238,11 +252,12 @@ fun DebriefScene(
 
             // AI summary (or quiet skeleton / retry)
             when {
-                debrief != null -> Text(
+                debrief != null -> RichText(
                     text = debrief.summary,
                     style = MaterialTheme.typography.bodyLarge,
                     color = colors.onSurfaceVariant,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 debriefing -> Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -342,7 +357,7 @@ private fun DebriefPointRow(
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.onSurfaceVariant,
             )
-            Text(
+            RichText(
                 text = text,
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurface,

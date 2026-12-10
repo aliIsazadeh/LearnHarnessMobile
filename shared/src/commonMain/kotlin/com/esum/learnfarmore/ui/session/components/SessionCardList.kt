@@ -1,5 +1,10 @@
 package com.esum.learnfarmore.ui.session.components
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,6 +33,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -35,12 +43,14 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import com.esum.learnfarmore.agent.Question
 import com.esum.learnfarmore.domain.Confidence
+import com.esum.learnfarmore.ui.components.RichText
 import com.esum.learnfarmore.ui.session.TranscriptItem
 
 @Composable
 fun SessionCardList(
     items: List<TranscriptItem>,
     running: Boolean,
+    streamingText: String = "",
     error: String?,
     missingKey: Boolean,
     draftQuestionId: String?,
@@ -61,10 +71,23 @@ fun SessionCardList(
     val listState = rememberLazyListState()
     val hasFooter = running || error != null
     val totalCount = items.size + if (hasFooter) 1 else 0
+    val isNearBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount == 0 || lastVisible >= info.totalItemsCount - 2
+        }
+    }
 
     LaunchedEffect(items.size, running, error) {
-        if (totalCount > 0) {
+        if (totalCount > 0 && isNearBottom) {
             listState.animateScrollToItem(totalCount - 1)
+        }
+    }
+
+    LaunchedEffect(streamingText.length) {
+        if (running && streamingText.isNotBlank() && totalCount > 0 && isNearBottom) {
+            listState.scrollToItem(totalCount - 1, Int.MAX_VALUE)
         }
     }
 
@@ -107,8 +130,14 @@ fun SessionCardList(
             }
         }
         if (running) {
-            item(key = "inline-thinking") {
-                ThinkingCard()
+            if (streamingText.isNotBlank()) {
+                item(key = "inline-streaming") {
+                    StreamingTeacherBlock(streamingText)
+                }
+            } else {
+                item(key = "inline-thinking") {
+                    ThinkingCard()
+                }
             }
         } else if (error != null) {
             item(key = "inline-error") {
@@ -120,6 +149,42 @@ fun SessionCardList(
                 )
             }
         }
+    }
+}
+
+@Composable
+fun StreamingTeacherBlock(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val transition = rememberInfiniteTransition(label = "StreamingCursor")
+    val cursorAlpha by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(550),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "StreamingCursorAlpha",
+    )
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        RichText(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.onBackground,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = "▍",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.primary.copy(alpha = cursorAlpha),
+        )
     }
 }
 

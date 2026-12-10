@@ -6,6 +6,7 @@ import com.esum.learnfarmore.domain.LearnerAnswer
 import com.esum.learnfarmore.domain.LhMessage
 import com.esum.learnfarmore.domain.Proposition
 import com.esum.learnfarmore.domain.SessionPhase
+import com.esum.learnfarmore.domain.SessionUsage
 import com.esum.learnfarmore.domain.StepStatus
 import com.esum.learnfarmore.domain.ToolCall
 import kotlinx.coroutines.test.runTest
@@ -314,5 +315,82 @@ class TeachingAgentTest {
         val refused = result.session.messages.filterIsInstance<LhMessage.ToolResult>().first { it.callId == "g1" }
         assertTrue(refused.isError)
         assertTrue(refused.content.contains("not available"))
+    }
+
+    @Test
+    fun accumulatesUsageAndUpdatesLastInputTokensWithTotalInput() = runTest {
+        val note = call("n1", TeacherTools.NOTE_LEARNER_MODEL) { put("note", "Holds wave model.") }
+        val client = ScriptedClient(
+            ModelReply("", listOf(note), usage = TokenUsage(input = 50, output = 15, cacheRead = 120, cacheWrite = 30)),
+            ModelReply("Nice progress.", emptyList(), usage = null),
+        )
+
+        val result = agent(client).run(teachingStart) {}
+
+        assertEquals(200, result.session.lastInputTokens)
+        assertEquals(
+            SessionUsage(
+                inputTokens = 50,
+                outputTokens = 15,
+                cacheReadTokens = 120,
+                cacheWriteTokens = 30,
+                requests = 2,
+            ),
+            result.session.usage,
+        )
+    }
+
+    private class StreamingScriptedClient(
+        private vararg val chunksAndReplies: Pair<List<String>, ModelReply>,
+    ) : ModelClient {
+        private var index = 0
+
+        override suspend fun complete(prompt: PromptParts, messages: List<LhMessage>, tools: List<ToolSpec>): ModelReply =
+            chunksAndReplies[index++].second
+
+        override suspend fun completeStream(
+            prompt: PromptParts,
+            messages: List<LhMessage>,
+            tools: List<ToolSpec>,
+            onTextDelta: (String) -> Unit,
+        ): ModelReply {
+            val (chunks, reply) = chunksAndReplies[index++]
+            chunks.forEach(onTextDelta)
+            return reply
+        }
+    }
+
+    @Test
+    fun streamingResetsBetweenMultiToolCalls() = runTest {
+        val noteCall = call("n1", TeacherTools.NOTE_LEARNER_MODEL) { put("note", "Good start.") }
+        val client = StreamingScriptedClient(
+            listOf("Thinking ", "aloud") to ModelReply("Thinking aloud", listOf(noteCall)),
+            listOf("Here ", "we go.") to ModelReply("Here we go.", emptyList()),
+        )
+        val events = mutableListOf<String>()
+
+        val result = agent(client).run(
+            initial = teachingStart,
+            onStreamDelta = { events += "delta:$it" },
+            onStreamReset = { events += "reset" },
+            onUpdate = { events += "update:${it.session.messages.size}" },
+        )
+
+        assertEquals(
+            listOf(
+                "reset",
+                "delta:Thinking ",
+                "delta:aloud",
+                "reset",
+                "update:3",
+                "reset",
+                "delta:Here ",
+                "delta:we go.",
+                "reset",
+                "update:4",
+            ),
+            events,
+        )
+        assertEquals(SessionStatus.AwaitingLearner, result.session.status())
     }
 }

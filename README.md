@@ -2,13 +2,14 @@
 
 A Kotlin Multiplatform app for Android and iOS that uses an AI tutor to move you from what you already understand to a goal you choose. Teaching happens one reasoning step at a time. What you come to hold is kept in a local knowledge graph.
 
-This app is inspired by the desktop harness [learnharness](https://github.com/amosblomqvist/learnharness). It is an independent reimplementation of those teaching ideas and shares no source with that project. What we took, and what we do not have yet (context compaction and cache controls), is in [docs/inspiration.md](docs/inspiration.md).
+This app is inspired by the desktop harness [learnharness](https://github.com/amosblomqvist/learnharness). It is an independent reimplementation of those teaching ideas and shares no source with that project. How the mobile app compares to the desktop reference is documented in [docs/inspiration.md](docs/inspiration.md).
 
 ## What it does
 
 1. You start a session with a goal (for example, “why does ice float?”).
-2. The tutor probes where your understanding ends, plans the shortest route, then teaches one step at a time with a check after each step.
-3. Ideas that land are stored as propositions linked to their premises, so later sessions can build on them.
+2. The tutor probes where your understanding ends, builds a visual **roadmap DAG** of prerequisite steps, and teaches one step at a time with checks and post-step **debriefs**.
+3. Ideas that land are stored as propositions linked to their premises in a local knowledge graph, so later sessions can build on them and targeted **practice** rounds can revisit shaky ideas.
+4. Long sessions compact older context automatically (while keeping the full transcript on device), use prefix-stable prompts for **prompt caching**, and report **token usage and cache-hit summaries** in session summaries and **Settings**.
 
 Your chats and graph are stored on the device and excluded from cloud backups. API keys are encrypted with the Android Keystore or iOS Keychain. Requests go only to the model provider you configure.
 
@@ -42,7 +43,7 @@ Sync uses a GitHub OAuth App with Device Flow enabled. Create one, then set its 
 
 | Provider | Default endpoint | Notes |
 | --- | --- | --- |
-| Anthropic | `https://api.anthropic.com` | Messages API with tools |
+| Anthropic | `https://api.anthropic.com` | Messages API with tools and `ephemeral` prompt caching |
 | OpenAI-compatible | `https://api.openai.com/v1` | Chat Completions; set a custom base URL for OpenRouter or a local server |
 | Grok (xAI) | `https://api.x.ai/v1` | Chat Completions; default model `grok-4.7` |
 
