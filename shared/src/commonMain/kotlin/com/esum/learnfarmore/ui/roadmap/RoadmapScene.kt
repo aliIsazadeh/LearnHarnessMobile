@@ -141,6 +141,7 @@ fun RoadmapScene(
                         title = {
                             Text(
                                 text = session.goal,
+                                style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -151,8 +152,28 @@ fun RoadmapScene(
                             }
                         },
                         actions = {
-                            TextButton(onClick = onOpenClassicChat) { Text("Chat") }
-                            TextButton(onClick = onOpenTrail) { Text("Trail") }
+                            TextButton(
+                                onClick = onOpenClassicChat,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) {
+                                Text(
+                                    text = "Chat",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TextButton(
+                                onClick = onOpenTrail,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) {
+                                Text(
+                                    text = "Trail",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = colors.surface,

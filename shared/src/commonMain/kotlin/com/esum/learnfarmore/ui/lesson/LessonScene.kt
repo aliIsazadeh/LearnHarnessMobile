@@ -1,16 +1,24 @@
 package com.esum.learnfarmore.ui.lesson
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,10 +35,16 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,45 +94,78 @@ fun LessonScene(
     val status = remember(session) { session.status() }
     val askedItems = remember(items) { items.filterIsInstance<TranscriptItem.Asked>() }
     val answeredCount = remember(askedItems) { askedItems.count { it.answer != null } }
+    var headerCollapsed by remember(run.runKey) { mutableStateOf(false) }
+    val headerScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < -8f && !headerCollapsed) {
+                    headerCollapsed = true
+                } else if (available.y > 8f && headerCollapsed) {
+                    headerCollapsed = false
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     Scaffold(
         containerColor = colors.background,
         topBar = {
-            Surface(color = colors.surface) {
+            Surface(
+                color = colors.surface,
+                shadowElevation = if (headerCollapsed) 2.dp else 1.dp,
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding(),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    AnimatedVisibility(
+                        visible = !headerCollapsed,
+                        enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+                        exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
                     ) {
-                        IconButton(onClick = onBackToRoadmap) {
-                            Icon(Icons.Default.Close, contentDescription = "Back to roadmap")
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(onClick = onBackToRoadmap) {
+                                    Icon(Icons.Default.Close, contentDescription = "Back to roadmap")
+                                }
+                                Text(
+                                    text = stepTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 8.dp),
+                                )
+                                Spacer(modifier = Modifier.size(48.dp))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                SessionModeSwitch(
+                                    currentMode = state.displayMode,
+                                    onModeSelected = onModeSelected,
+                                )
+                            }
                         }
-                        Text(
-                            text = stepTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 8.dp),
-                        )
-                        SessionModeSwitch(
-                            currentMode = state.displayMode,
-                            onModeSelected = onModeSelected,
-                            modifier = Modifier.padding(end = 8.dp),
-                        )
                     }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clickable(enabled = headerCollapsed) { headerCollapsed = false }
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -189,6 +236,7 @@ fun LessonScene(
                                 items = items,
                                 expandedAnsweredIds = state.expandedAnsweredIds,
                                 onToggleAnsweredExpanded = onToggleAnsweredExpanded,
+                                nestedScrollConnection = headerScrollConnection,
                                 modifier = Modifier.weight(1f),
                             )
                             HorizontalDivider(color = colors.outlineVariant)
@@ -242,6 +290,7 @@ fun LessonScene(
                                 onToggleAnsweredExpanded = onToggleAnsweredExpanded,
                                 onRetry = onRetry,
                                 onOpenSettings = onOpenSettings,
+                                nestedScrollConnection = headerScrollConnection,
                                 modifier = Modifier.weight(1f),
                             )
                             if (!state.running && state.error == null) {

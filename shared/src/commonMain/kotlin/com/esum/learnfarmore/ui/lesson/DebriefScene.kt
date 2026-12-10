@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.esum.learnfarmore.agent.gradedAnswersInRun
 import com.esum.learnfarmore.agent.stepStats
@@ -128,6 +129,8 @@ fun DebriefScene(
                         text = caption,
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
                 navigationIcon = {

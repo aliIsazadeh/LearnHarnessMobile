@@ -114,10 +114,15 @@ fun HomeScreen(
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        LearnHarnessLogoMark(size = 26.dp)
-                        Text("LearnHarness")
+                        LearnHarnessLogoMark(size = 24.dp)
+                        Text(
+                            text = "LearnHarness",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 },
                 actions = {
@@ -137,9 +142,27 @@ fun HomeScreen(
                                     onOpenSession(session.id)
                                 }
                             },
-                        ) { Text("Practice") }
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text(
+                                text = "Practice",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    TextButton(onClick = onOpenGraph) { Text("Graph") }
+                    TextButton(
+                        onClick = onOpenGraph,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text(
+                            text = "Graph",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
@@ -442,7 +465,12 @@ private fun SessionRow(
                             color = dotColor,
                             content = {},
                         )
-                        Text(text = status, style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
                 IconButton(onClick = onDelete) {
@@ -475,6 +503,9 @@ private fun SessionRow(
                         text = "${progressLabel(session)} · $lastActivity",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
                     )
                     if (progressFraction != null) {
                         val percent = (progressFraction.coerceIn(0f, 1f) * 100f).roundToInt()

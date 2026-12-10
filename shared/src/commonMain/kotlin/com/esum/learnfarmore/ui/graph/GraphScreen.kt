@@ -126,7 +126,14 @@ fun GraphScreen(container: AppContainer, onBack: () -> Unit, onOpenSession: (Str
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
                     navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
                 ),
-                title = { Text("Knowledge Graph", style = MaterialTheme.typography.titleMedium) },
+                title = {
+                    Text(
+                        text = "Knowledge Graph",
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")

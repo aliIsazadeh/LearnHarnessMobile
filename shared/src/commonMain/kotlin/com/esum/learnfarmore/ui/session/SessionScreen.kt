@@ -478,12 +478,28 @@ private fun SessionCollapsibleHeader(
                         if (hasSession) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (showRoadmapAction) {
-                                    TextButton(onClick = onBackToRoadmap) {
-                                        Text("Roadmap", style = MaterialTheme.typography.labelMedium)
+                                    TextButton(
+                                        onClick = onBackToRoadmap,
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                    ) {
+                                        Text(
+                                            text = "Roadmap",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
                                     }
                                 }
-                                TextButton(onClick = onOpenTrail) {
-                                    Text("Trail", style = MaterialTheme.typography.labelMedium)
+                                TextButton(
+                                    onClick = onOpenTrail,
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                ) {
+                                    Text(
+                                        text = "Trail",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
                                 }
                             }
                         } else {
